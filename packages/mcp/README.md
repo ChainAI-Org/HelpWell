@@ -1,4 +1,70 @@
-# @helpwell/mcp
+# HelpWell MCP server
+
+Run your help desk from Claude, ChatGPT, GitHub Copilot, Cursor or any MCP app.
+
+HelpWell is the Autonomous Help Desk: an AI agent that answers your customers from a knowledge base it writes and keeps current itself. An open-source alternative to Intercom, Zendesk and Help Scout for SaaS teams.
+
+There are two ways to connect your assistant:
+
+| | **HelpWell Cloud** (hosted) | **Self-hosted** (open source) |
+|:--|:--|:--|
+| Connect | Add `https://app.helpwell.ai/mcp` and sign in. Nothing to install, no API key. | `npx -y @helpwell/mcp` in the repo HelpWell is installed in |
+| Docs, articles and unanswered questions | Yes | Yes |
+| Changelog, reports and evals | Yes | Yes |
+| Team inbox and live chat: reply, note, assign, snooze, saved replies | Yes | |
+| Email tickets, and replies that reach customers after they leave | Yes | |
+| Contacts, consent, segments and enrichment | Yes | Segments only |
+| Newsletters and email marketing | Yes | |
+| Journeys: onboarding, trial ending, failed payment and more | Yes | |
+| In-app messages, tours, surveys and forms | Yes | |
+| Issues customers hit, with stack traces, for a coding agent to fix | Yes | |
+| Email domains, branding, team and Slack setup | Yes | |
+| Several workspaces in one connection | Yes | |
+
+Start a 7-day trial of HelpWell Cloud at [helpwell.ai](https://helpwell.ai). Plans are at [helpwell.ai/pricing](https://helpwell.ai/pricing).
+
+## HelpWell Cloud
+
+The open-source agent is the AI side of support. HelpWell Cloud is the same product, hosted, with people on the other side of the conversation too: a team inbox, live chat, email that reaches customers after they leave, email marketing, automations and contact enrichment. Its MCP server lets your assistant work all of it for you.
+
+<img src="https://raw.githubusercontent.com/ChainAI-Org/helpwell/main/docs/media/cloud-live-chat.gif" alt="HelpWell Cloud: a visitor asks the widget a question, the AI answers from the docs, and the visitor leaves an email so the team can reply later" width="100%">
+
+| | |
+|:--|:--|
+| <img src="https://raw.githubusercontent.com/ChainAI-Org/helpwell/main/docs/media/cloud-inbox.png" alt="The HelpWell Cloud team inbox: a customer conversation with the AI's answer, a teammate's reply and the customer's details" width="100%"> | **Live agent support**<br><br>A shared inbox where your team picks up where the AI stopped. Ask your assistant to summarize what's open, draft replies, add notes, assign and snooze. |
+| <img src="https://raw.githubusercontent.com/ChainAI-Org/helpwell/main/docs/media/cloud-newsletter.gif" alt="Writing a newsletter in HelpWell Cloud: a one-line brief, three drafts written from the changelog and help center, then the editor" width="100%"> | **Email marketing**<br><br>Newsletters written from your changelog and help center, checked against consent and suppressions, tested on yourself and scheduled, all from a chat. |
+| <img src="https://raw.githubusercontent.com/ChainAI-Org/helpwell/main/docs/media/cloud-journey.gif" alt="Building an automation in HelpWell Cloud: starting from the recover a failed payment recipe and editing the journey" width="100%"> | **Automations**<br><br>Journeys that react to what customers do. Build one from a recipe, test the path one contact would take, then publish it. |
+
+### Using HelpWell Cloud
+
+1. Add `https://app.helpwell.ai/mcp` to your assistant as a remote MCP server:
+   - **GitHub Copilot in VS Code:** run **MCP: Add Server**, choose **HTTP** and paste the address, or add it to `.vscode/mcp.json`:
+     ```json
+     { "servers": { "helpwell": { "type": "http", "url": "https://app.helpwell.ai/mcp" } } }
+     ```
+   - **Claude Code:** `claude mcp add --transport http helpwell https://app.helpwell.ai/mcp`
+   - **Cursor:** add `{ "mcpServers": { "helpwell": { "url": "https://app.helpwell.ai/mcp" } } }` to `~/.cursor/mcp.json`.
+   - **Claude:** add HelpWell from the [Claude directory](https://claude.ai/directory/helpwell).
+   - **ChatGPT:** search for HelpWell in ChatGPT's apps.
+2. Sign in to HelpWell when the assistant asks. There is no API key to paste.
+3. Choose the workspace, or several, then **Read only** or **Read and manage**, and the areas of tools the assistant gets: the support inbox, issues, the help center, contacts, in-app messages and forms, journeys, email marketing (on the Growth plan), email setup and workspace setup.
+
+Change a connection's areas or disconnect it in HelpWell under **Settings → AI assistants** at any time.
+
+Then ask in your own words:
+
+- What is left to set up in my HelpWell workspace?
+- Summarize the open conversations in my inbox and draft replies for the three oldest. Don't send anything.
+- Which questions couldn't the AI agent answer this week? Draft help articles for the top two.
+- Show me the newest issues customers reported and the stack trace for the top one.
+- Draft this month's newsletter from these release notes and send me a test.
+- Create a welcome journey from a recipe and test it with my own contact before publishing.
+
+The assistant works with your role's permissions. Anything that emails a customer, invites a teammate, schedules a send or publishes something visitors see shows a preview and waits for you to confirm. API keys and passwords never pass through the tools: when a step needs one, the assistant links the page where you paste it yourself. Every change is in the workspace's audit log.
+
+If you moved everything to Cloud, remove the self-hosted server from your client so the assistant does not find two help centers. If you keep self-hosting and linked the install to Cloud with `npx helpwell link`, keep both: the self-hosted one for the docs in your repo, the hosted one for the inbox, contacts and email.
+
+## Self-hosted (open source)
 
 An MCP server that gives a coding agent such as Claude Code, Claude Desktop or Cursor read and write access to a local HelpWell: search the docs, work the gap list, write and edit articles, draft the changelog, retake screenshots, import docs from another help desk, change a setting, count a segment and run the evals.
 
@@ -13,19 +79,7 @@ claude mcp add helpwell --scope project -- npx -y @helpwell/mcp
 
 Run it from the repo HelpWell is installed in, or set `HELPWELL_PROJECT_DIR` to that repo when the client starts it somewhere else (Claude Desktop does). It finds the database the same way the CLI does: `HELPWELL_DATABASE_URL` if set, otherwise the embedded database under `helpwell/data` in the install. That is the database `helpwell sync` writes to, so the tools see the docs you indexed. Outside any install it falls back to an empty in-memory database, and the first tool call says so.
 
-## Using HelpWell Cloud
-
-This server works on a HelpWell you host yourself. [HelpWell Cloud](https://helpwell.ai), the hosted version, has its own MCP server, so there is nothing to install or run:
-
-1. In HelpWell Cloud, open **Settings → AI assistants**. The server address is `https://app.helpwell.ai/mcp`.
-2. Add that address to Claude, ChatGPT, Codex, Cursor or any app that supports MCP as a remote connector, and sign in to HelpWell when it asks. There is no API key to paste.
-3. Choose the workspace, **Read only** or **Read and manage**, and the areas of tools the assistant gets: the support inbox, the help center, contacts, in-app messages and forms, journeys, email marketing (on the Growth plan), email setup and workspace setup.
-
-The assistant works with your role's permissions, asks before it emails anyone, and never sees your API keys or passwords. Change its areas or disconnect it in **Settings → AI assistants** at any time.
-
-If you moved everything to Cloud, remove this server from your client so the assistant does not find two help centers. If you keep self-hosting and linked the install to Cloud with `npx helpwell link`, keep both: this one for the docs in your repo, the hosted one for the inbox, contacts and email.
-
-## Tools
+### Tools
 
 | Tool | What it is for |
 | --- | --- |
