@@ -73,6 +73,25 @@ describe('without an extension that offers messages', () => {
 });
 
 describe('chat items', () => {
+  it('shows the message’s own reply box placeholder, or names the sender without one', async () => {
+    const own = await mountWith([
+      { ...agentHello, placeholder: 'Send your message…', sound: 'pop' },
+    ]);
+    expect(own.$<HTMLInputElement>('.pro-reply input')!.placeholder).toBe('Send your message…');
+    unmount();
+    const plain = await mountWith([agentHello]);
+    expect(plain.$<HTMLInputElement>('.pro-reply input')!.placeholder).toBe('Reply to Fern…');
+  });
+
+  it('keeps only a sound it knows', () => {
+    const [known, unknown] = parseProactiveItems([
+      { ...agentHello, sound: 'ding' },
+      { ...agentHello, id: 'hello_2', sound: 'airhorn' },
+    ]);
+    expect(known?.kind === 'chat' && known.sound).toBe('ding');
+    expect(unknown?.kind === 'chat' && unknown.sound).toBe(null);
+  });
+
   it('lets a visitor type in the bubble and sends that first reply once with its message id', async () => {
     const w = await mountWith([agentHello]);
     const input = w.$<HTMLInputElement>('.pro-reply input')!;
@@ -151,6 +170,37 @@ describe('chat items', () => {
     expect(sent[1]).not.toHaveProperty('proactiveId');
     expect(typeof sent[0]?.requestId).toBe('string');
     expect(sent[0]?.requestId).not.toBe(sent[1]?.requestId);
+  });
+
+  it('starts a chat from the launcher as a reply to a teammate’s message waiting there', async () => {
+    const teamHello = {
+      ...agentHello,
+      id: 'team_1',
+      sender: { name: 'The Acme team', isAgent: false, avatarUrl: null },
+      blocks: [{ type: 'text', markdown: 'Our team is here to answer questions' }],
+    };
+    const w = await mountWith([agentHello, teamHello]);
+    // Not the bubble's own reply box: the launcher, then a new conversation.
+    w.widget.open();
+    w.widget.go({ name: 'chat', conversationId: null });
+    await flush(10);
+    expect(w.widget.store.state.proactiveId).toBe('team_1');
+    expect(w.$$('.bubble--agent').map((b) => b.textContent?.trim())).toEqual([
+      'Our team is here to answer questions',
+    ]);
+    await w.send('Can I use it in Brazil?');
+    expect((bodies(w.server, '/chat') as Record<string, unknown>[])[0]).toMatchObject({
+      message: 'Can I use it in Brazil?',
+      proactiveId: 'team_1',
+    });
+  });
+
+  it('leaves a new chat plain when only the agent’s message waits by the launcher', async () => {
+    const w = await mountWith([agentHello]);
+    w.widget.openChat();
+    await flush(10);
+    expect(w.widget.store.state.proactiveId).toBeNull();
+    expect(w.$('.pro-bubble[data-proactive="hello_1"]')).not.toBeNull();
   });
 
   it('takes a dismissal, and does not draw that message again on this page', async () => {

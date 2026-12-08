@@ -159,7 +159,7 @@ describe('what the API sends the widget', () => {
   it('makes the images in an answer absolute, in the reply and in the thread', async () => {
     const browser = make();
     const reply = (await (
-      await browser.call('/chat', { body: { message: 'How do I export? ![x](/mine.png)' } })
+      await browser.call('/chat', { body: { message: 'How do I export? Like [this](/mine.png)' } })
     ).json()) as { text: string; conversationId: string };
     expect(reply.text).toBe(
       `Press Export. ![The export button](${ORIGIN}/api/helpwell/screenshots/export.png)`,
@@ -173,7 +173,7 @@ describe('what the API sends the widget', () => {
     const byRole = Object.fromEntries(thread.messages.map((m) => [m.role, m.body]));
     expect(byRole.agent).toBe(reply.text);
     // What the visitor typed is theirs, as typed.
-    expect(byRole.customer).toBe('How do I export? ![x](/mine.png)');
+    expect(byRole.customer).toBe('How do I export? Like [this](/mine.png)');
   });
 
   it('makes the avatar, the launcher, the pattern and the Home cards absolute', async () => {
@@ -195,6 +195,17 @@ describe('what the API sends the widget', () => {
               cta: { label: 'Read more', url: '/help/billing/invoices' },
             },
           ],
+          pages: [
+            {
+              id: 'page_checkout',
+              name: 'Checkout',
+              match: ['/checkout**'],
+              blocks: [
+                { type: 'card', title: 'Offer', image: '/api/helpwell/media/_media/offer.png' },
+                { type: 'hologram' },
+              ],
+            },
+          ],
         },
       },
     });
@@ -202,7 +213,10 @@ describe('what the API sends the widget', () => {
       agent: { avatarUrl: string };
       widget: {
         appearance: { launcherIconUrl: string; patternImageUrl: string };
-        home: { blocks: Record<string, unknown>[] };
+        home: {
+          blocks: Record<string, unknown>[];
+          pages: { id: string; match: string[]; blocks: Record<string, unknown>[] }[];
+        };
       };
     };
     const api = `${ORIGIN}/api/helpwell`;
@@ -216,6 +230,13 @@ describe('what the API sends the widget', () => {
       cta: { url: '/help/billing/invoices' },
     });
     expect(config.widget.home.blocks[0]).toEqual({ type: 'search' });
+    // A page version's blocks too; a block type this version does not know is dropped.
+    expect(config.widget.home.pages[0]).toMatchObject({
+      id: 'page_checkout',
+      match: ['/checkout**'],
+      blocks: [{ type: 'card', image: `${api}/media/_media/offer.png` }],
+    });
+    expect(config.widget.home.pages[0]?.blocks).toHaveLength(1);
   });
 
   it('sends the Home greeting to the widget as set, and empty when it is not', async () => {

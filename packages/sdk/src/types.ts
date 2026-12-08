@@ -131,8 +131,12 @@ export interface PublicThreadMessage {
   feedback: MessageFeedback | null;
   createdAt: string;
   authorName?: string | null;
+  /** The teammate's photo on a person's reply, when they have one. */
+  authorAvatarUrl?: string | null;
   /** Files on the message. Only a support extension stores any. */
   attachments?: PublicAttachment[];
+  /** Emoji reactions, grouped by emoji. Only a support extension stores any. */
+  reactions?: { emoji: string; count: number; mine: boolean }[];
   /**
    * Set on an agent answer that left its question unresolved: the docs did
    * not cover it, the agent flagged it, or no model answered. The same
@@ -270,6 +274,8 @@ export interface RoadmapCard {
   title: string;
   body: string | null;
   status: RoadmapStatus;
+  /** The roadmap the item is on. */
+  roadmapId: string;
   votesCount: number;
   voted: boolean;
   changelogEntryId: string | null;
@@ -377,6 +383,8 @@ export interface PublicConfig {
     uploads?: { maxBytes: number; types: string[] } | null;
     typing?: boolean;
     presence?: boolean;
+    /** Visitors can react to a person's replies with an emoji. */
+    reactions?: boolean;
     /** The extension offers messages and engagements through `GET /proactive`. */
     proactive?: boolean;
   };

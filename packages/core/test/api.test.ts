@@ -5,6 +5,7 @@ import { createHelpWellHandler, signIdentity } from '../src/api.js';
 import type { Article } from '../src/content/articles.js';
 import type { Db } from '../src/db/client.js';
 import { changelogEntries, roadmapItems } from '../src/db/schema.js';
+import { identitySighting } from '../src/repos/install-state.js';
 import { indexArticles } from '../src/search/indexer.js';
 import { SettingsStore } from '../src/settings/store.js';
 import { freshDb } from './helpers/db.js';
@@ -148,6 +149,48 @@ describe('routing', () => {
   });
 });
 
+describe('a conversation the team closed', () => {
+  it('is marked closed on the thread and in the Messages list', async () => {
+    let closed: string[] = [];
+    handler = createHelpWellHandler({
+      db,
+      basePath: '/api/helpwell',
+      secureCookies: false,
+      model: new FakeModel([{ text: 'You can export invoices from Billing, then Invoices.' }]),
+      support: {
+        afterReply: async () => {},
+        handleMessage: async () => null,
+        handoff: async () => {},
+        thread: async (id) => ({
+          id,
+          status: closed.includes(id) ? 'resolved' : 'unresolved',
+          mode: 'human',
+          messages: [],
+        }),
+        closed: async (ids) => ids.filter((id) => closed.includes(id)),
+      },
+    });
+    const chat = await body<{ conversationId: string }>(
+      await browse('/chat', { method: 'POST', body: { message: 'How do I export invoices?' } }),
+    );
+    const id = chat.conversationId;
+    type Item = { id: string; closed?: boolean };
+    const open = await body<{ closed?: boolean }>(await browse(`/conversations/${id}`));
+    expect(open.closed).toBeUndefined();
+    expect((await body<{ items: Item[] }>(await browse('/conversations'))).items[0]?.closed).toBe(
+      undefined,
+    );
+
+    closed = [id];
+    expect((await body<{ closed?: boolean }>(await browse(`/conversations/${id}`))).closed).toBe(
+      true,
+    );
+    expect((await body<{ items: Item[] }>(await browse('/conversations'))).items).toEqual([
+      expect.objectContaining({ id, closed: true }),
+    ]);
+  });
+});
+
 describe('identity', () => {
   it('promotes an anonymous visitor into the identified contact', async () => {
     const first = await browse('/visitor', { method: 'POST' });
@@ -175,6 +218,18 @@ describe('identity', () => {
     expect((await body<{ items: unknown[] }>(mine)).items).toHaveLength(1);
   });
 
+  it('sends the company for the default greeting, and only fields the greeting names', async () => {
+    jar = [];
+    const token = await signIdentity(
+      { id: 'user-co', email: 'co@example.com', name: 'Cy', company: 'Acme', plan: 'pro' },
+      SECRET,
+    );
+    const result = await body<{ fields?: Record<string, string> }>(
+      await call('/identify', { method: 'POST', body: { token } }),
+    );
+    expect(result.fields).toEqual({ company: 'Acme' });
+  });
+
   it('refuses a token signed with the wrong secret', async () => {
     const token = await signIdentity({ id: 'user-1' }, 'a-different-secret-entirely');
     const response = await call('/identify', { method: 'POST', body: { token } });
@@ -182,6 +237,35 @@ describe('identity', () => {
     expect((await body<{ error: { message: string } }>(response)).error.message).toBe(
       'We could not verify who you are.',
     );
+  });
+
+  it('records why tokens are turned down, and when one is accepted again', async () => {
+    const page = { referer: 'https://app.acme.test/settings?session=x' };
+    const stale = await signIdentity({ id: 'user-1' }, 'an-old-secret-from-before');
+    const refused = await call('/identify', {
+      method: 'POST',
+      body: { token: stale },
+      headers: page,
+    });
+    expect(
+      (await body<{ error: { details: { reason: string } } }>(refused)).error.details.reason,
+    ).toBe('signature');
+    let seen = await identitySighting(db);
+    expect(seen?.lastError).toBe('signature');
+    expect(seen?.lastErrorPage).toBe('https://app.acme.test/settings');
+    expect(seen?.lastOkAt).toBeNull();
+
+    // A different reason is written at once, however soon after.
+    const expired = await signIdentity({ id: 'user-1' }, SECRET, { expiresIn: '-1m' });
+    await call('/identify', { method: 'POST', body: { token: expired } });
+    expect((await identitySighting(db))?.lastError).toBe('expired');
+    await call('/identify', { method: 'POST', body: { token: 'not-a-token' } });
+    expect((await identitySighting(db))?.lastError).toBe('malformed');
+
+    const good = await signIdentity({ id: 'user-1' }, SECRET);
+    expect((await call('/identify', { method: 'POST', body: { token: good } })).status).toBe(200);
+    seen = await identitySighting(db);
+    expect(seen?.lastOkAt?.getTime()).toBeGreaterThanOrEqual(seen?.lastErrorAt?.getTime() ?? 0);
   });
 
   it('matches an existing contact by email on a later identify', async () => {
@@ -456,6 +540,79 @@ describe('roadmap', () => {
       await browse('/roadmap/rmp_one/vote', { method: 'POST' }),
     );
     expect(second).toEqual({ voted: false, votesCount: 0 });
+  });
+
+  it('keeps an internal roadmap away from customers, and only one roadmap is public', async () => {
+    const created = await body<{ id: string }>(
+      await call('/admin/roadmaps', { method: 'POST', admin: true, body: { name: 'Development' } }),
+    );
+    // A new roadmap is internal unless asked otherwise.
+    const listed = await body<{ roadmaps: { id: string; visibility: string }[] }>(
+      await call('/admin/roadmaps', { admin: true }),
+    );
+    expect(listed.roadmaps.find((r) => r.id === created.id)?.visibility).toBe('internal');
+
+    await db.insert(roadmapItems).values({
+      id: 'rmp_secret',
+      title: 'Migrate the billing worker',
+      status: 'in_progress',
+      roadmapId: created.id,
+    });
+
+    // Customers see the public board only, and cannot vote on an internal item.
+    const board = await body<{ in_progress: { id: string }[]; planned: { id: string }[] }>(
+      await browse('/roadmap'),
+    );
+    expect(board.in_progress).toHaveLength(0);
+    expect(board.planned.map((c) => c.id)).toEqual(['rmp_one']);
+    await browse('/visitor', { method: 'POST' });
+    expect((await browse('/roadmap/rmp_secret/vote', { method: 'POST' })).status).toBe(404);
+
+    // The team reads it by naming it.
+    const internal = await body<{ in_progress: { id: string }[] }>(
+      await call(`/admin/roadmap?roadmap=${created.id}`, { admin: true }),
+    );
+    expect(internal.in_progress.map((c) => c.id)).toEqual(['rmp_secret']);
+
+    // Making it public turns the old public roadmap internal: customers now see it instead.
+    expect(
+      (
+        await call(`/admin/roadmaps/${created.id}`, {
+          method: 'PATCH',
+          admin: true,
+          body: { visibility: 'public' },
+        })
+      ).status,
+    ).toBe(204);
+    const after = await body<{ roadmaps: { id: string; visibility: string }[] }>(
+      await call('/admin/roadmaps', { admin: true }),
+    );
+    expect(after.roadmaps.filter((r) => r.visibility === 'public').map((r) => r.id)).toEqual([
+      created.id,
+    ]);
+    const swapped = await body<{ in_progress: { id: string }[]; planned: unknown[] }>(
+      await browse('/roadmap'),
+    );
+    expect(swapped.in_progress.map((c) => c.id)).toEqual(['rmp_secret']);
+    expect(swapped.planned).toHaveLength(0);
+
+    // An item moves between roadmaps; the last roadmap cannot be deleted.
+    expect(
+      (
+        await call('/admin/roadmap/rmp_one', {
+          method: 'PATCH',
+          admin: true,
+          body: { roadmapId: created.id },
+        })
+      ).status,
+    ).toBe(204);
+    const first = after.roadmaps.find((r) => r.id !== created.id)!.id;
+    expect((await call(`/admin/roadmaps/${first}`, { method: 'DELETE', admin: true })).status).toBe(
+      204,
+    );
+    expect(
+      (await call(`/admin/roadmaps/${created.id}`, { method: 'DELETE', admin: true })).status,
+    ).toBe(409);
   });
 
   it('reports whether the caller has voted', async () => {

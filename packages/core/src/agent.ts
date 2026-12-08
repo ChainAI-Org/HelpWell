@@ -1,6 +1,7 @@
 /** Agent entry point. */
 
 export { Agent, type AgentDeps, type AgentReply, type ReplyInput } from './agent/agent.js';
+export { isCaptureHost, isRemoteIpHost } from './agent/capture-hosts.js';
 export {
   CONFIDENCE_THRESHOLD,
   type Confidence,
@@ -52,6 +53,7 @@ export {
   inferCitation,
   type ParsedAnswer,
   parseAnswer,
+  stripPastMarkers,
 } from './agent/grounding.js';
 export {
   type AbuseCheck,
@@ -98,12 +100,41 @@ export {
   SEARCH_TOOL_TOKEN_BUDGET,
 } from './agent/passages.js';
 export {
+  addToPlaybook,
+  PLAYBOOK_CATEGORIES,
+  PLAYBOOK_TEMPLATES,
+  type PlaybookCategory,
+  type PlaybookTemplate,
+  playbookTemplate,
+} from './agent/playbook-library.js';
+export {
+  blockConversationVisitor,
+  detectProbe,
+  hasCapturedSignInLink,
+  isConversationVisitorBlocked,
+  isDangerousFileName,
+  isVisitorBlocked,
+  PROBE_BLOCK_MS,
+  PROBE_REASON,
+  type ProbeKind,
+  probeReply,
+  recordProbe,
+  unblockConversationVisitor,
+} from './agent/probes.js';
+export {
   buildSystemPrompt,
+  buildSystemPromptParts,
   DEFAULT_INSTRUCTIONS,
   type PromptContext,
   parsePageUrl,
   renderInstructions,
 } from './agent/prompt.js';
+export {
+  ACCOUNT_CHANGE_REPLY,
+  ACCOUNT_SAFETY_RULES,
+  findAccountPromise,
+  removeUnknownContacts,
+} from './agent/safety.js';
 export {
   runTool,
   type ToolContext,

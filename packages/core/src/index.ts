@@ -3,7 +3,7 @@
  * and the CLI. Server-side only: it talks to the database and to the model.
  */
 
-export { signIdentity } from './api/identity.js';
+export { type IdentityRejection, identityRejection, signIdentity } from './api/identity.js';
 // Human support from a service over HTTPS, and the prompt that connects one.
 export {
   checkRemoteSupport,
@@ -118,4 +118,11 @@ export {
   widgetCspPromptSpec,
 } from './widget-prompts.js';
 
-export const VERSION = '0.1.1';
+export const VERSION = '0.2.0';
+// "Require work email": free and throwaway mailbox domains.
+export {
+  DISPOSABLE_EMAIL_DOMAINS,
+  FREE_EMAIL_DOMAINS,
+  WORK_EMAIL_MESSAGE,
+  workEmailProblem,
+} from './work-email.js';

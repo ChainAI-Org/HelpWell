@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { fillGreeting } from '../src/greeting.js';
+import { fillGreeting, greetingFields } from '../src/greeting.js';
 
 const anonymous = { product: 'Acme', firstName: null };
 const ada = { product: 'Acme', firstName: 'Ada' };
@@ -38,9 +38,22 @@ describe('fillGreeting', () => {
     expect(fillGreeting('Hi {{ contact.first_name | default: "friend" }}', ada)).toBe('Hi Ada');
   });
 
+  it('fills any contact field, with words added only when it has a value', () => {
+    const acme = { ...ada, fields: { company: 'Acme' } };
+    const subtitle = 'How can we help{{ contact.company | prepend: " " }}?';
+    expect(fillGreeting(subtitle, acme)).toBe('How can we help Acme?');
+    expect(fillGreeting(subtitle, anonymous)).toBe('How can we help?');
+    expect(fillGreeting('{{ contact.plan | default: "your" }} plan', anonymous)).toBe('your plan');
+    expect(fillGreeting('{{ contact.company | append: " team" }}', acme)).toBe('Acme team');
+    expect(greetingFields('Hi {{ contact.first_name }}', subtitle, '{first_name}')).toEqual([
+      'first_name',
+      'company',
+    ]);
+  });
+
   it('leaves anything else in braces as written', () => {
-    expect(fillGreeting('{{ contact.email }} {company} {{ workspace.name }}', ada)).toBe(
-      '{{ contact.email }} {company} {{ workspace.name }}',
+    expect(fillGreeting('{company} {{ workspace.name }}', ada)).toBe(
+      '{company} {{ workspace.name }}',
     );
     expect(fillGreeting('No placeholders here', ada)).toBe('No placeholders here');
   });
