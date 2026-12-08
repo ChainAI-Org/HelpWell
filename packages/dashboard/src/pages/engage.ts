@@ -46,19 +46,26 @@ import {
 import type { SettingsStore } from '@helpwell/core/settings';
 import { html, type RawHtml, raw } from '@helpwell/ui';
 import { button, empty, notice } from '../components.js';
-import { editorKitScript, editorTopbar, kitButton, kitIcon, popover } from '../editor-kit/index.js';
+import {
+  editorKitScript,
+  editorTopbar,
+  kitButton,
+  kitIcon,
+  popover,
+  type TopbarOptions,
+} from '../editor-kit/index.js';
 import { storeUpload } from '../engage/assets.js';
 import { applyOp, type Draft, draftFromForm, draftFromRaw, isEmptyDraft } from '../engage/draft.js';
-import { editorPage } from '../engage/editor.js';
+import { editorPage, KIND_LOOK } from '../engage/editor.js';
 import { galleryPage, type ListQuery, listPage } from '../engage/list.js';
 import { previewPage } from '../engage/preview-page.js';
-import { rangeFrom, resultsHeader, resultsPage, sinceFor } from '../engage/results.js';
+import { rangeFrom, resultsPage, sinceFor } from '../engage/results.js';
 import { engageScript } from '../engage/script.js';
 import { engageStyles } from '../engage/styles.js';
 import { summaries } from '../engage/summaries.js';
 import { KIND_LABELS, startingPoint } from '../engage/templates.js';
 import { writeWithModel } from '../engage/write.js';
-import { type DashboardContext, type PageHeader, renderDashboard } from '../layout.js';
+import { type DashboardContext, type PageHeader, pageLink, renderDashboard } from '../layout.js';
 import type { DashboardConfig } from '../server.js';
 
 type Config = Pick<
@@ -167,13 +174,14 @@ export async function engageScreen(
         ? surveySessions(config.db, engagement.id, { from: since, limit: 50 })
         : Promise.resolve([]),
     ]);
+    const name = engagement.name || engagement.id;
     return page(
       context,
       {
-        ...resultsHeader(engagement),
-        actions: button('All engagements', { href: `${context.basePath}/engage`, glyph: 'back' }),
+        title: `${name}: results`,
+        lead: topbar(context, engagement, { title: name, tab: 'results' }),
       },
-      html`${resultsPage(context, engagement, results, sessions, range)}${engageStyles()}`,
+      html`${engageStyles()}${resultsPage(context, engagement, results, sessions, range)}`,
     );
   }
 
@@ -402,7 +410,6 @@ async function editor(
     audienceCount(config, e),
     options.isNew ? Promise.resolve(null) : statsFor(config.db, e, sinceFor('30d')),
   ]);
-  const base = `${context.basePath}/engage`;
   const name = e.name || (options.isNew ? `New ${KIND_LABELS[e.kind].toLowerCase()}` : e.id);
   const note =
     options.unsaved || options.isNew
@@ -423,17 +430,7 @@ async function editor(
     context,
     {
       title: name,
-      lead: editorTopbar({
-        back: { href: base, label: 'All engagements' },
-        crumbs: [{ label: 'Engage', href: base }],
-        title: name,
-        state: options.isNew
-          ? { label: 'New', tone: 'info' }
-          : e.enabled
-            ? { label: 'Live', tone: 'good' }
-            : { label: 'Paused', tone: 'neutral' },
-        note,
-      }),
+      lead: topbar(context, e, { title: name, tab: 'build', isNew: options.isNew, note }),
       actions: headerActions(e, options.isNew),
     },
     html`${engageStyles()}${editorPage(context, {
@@ -459,6 +456,46 @@ async function editor(
 }
 
 /**
+ * The top bar an engagement's two pages share: where it is, what kind it is, whether it is live,
+ * and the Build and Results tabs. Results has nothing to count until it is saved.
+ */
+function topbar(
+  context: DashboardContext,
+  e: Engagement,
+  options: {
+    title: string;
+    tab: 'build' | 'results';
+    isNew?: boolean;
+    note?: TopbarOptions['note'];
+  },
+): RawHtml {
+  // A host that lists engagements on a screen of its own is where "back" goes.
+  const list = pageLink(context, 'engage');
+  const own = `${context.basePath}/engage/${encodeURIComponent(e.id)}`;
+  return editorTopbar({
+    back: { href: list.href, label: 'All engagements', top: list.top },
+    crumbs: [{ label: 'Engage', href: list.href, top: list.top }],
+    title: options.title,
+    kind: { label: KIND_LABELS[e.kind], ...KIND_LOOK[e.kind] },
+    state: options.isNew
+      ? { label: 'New', tone: 'info' }
+      : e.enabled
+        ? { label: 'Live', tone: 'good' }
+        : { label: 'Paused', tone: 'neutral' },
+    note: options.note ?? null,
+    tabs: {
+      label: 'Build or results',
+      items: [
+        { label: 'Build', href: own, current: options.tab === 'build' },
+        options.isNew
+          ? { label: 'Results', title: 'Save it to see its results' }
+          : { label: 'Results', href: `${own}/results`, current: options.tab === 'results' },
+      ],
+    },
+  });
+}
+
+/**
  * The editor's buttons, in the header and outside the form they submit:
  * how to test it on the site, Pause or Go live, and Save.
  */
@@ -469,6 +506,8 @@ function headerActions(e: Engagement, isNew: boolean): RawHtml {
     : popover({
         trigger: html`${raw(kitIcon('external', 14))}<span>Test on my site</span>`,
         triggerClass: 'ek-btn ek-btn--secondary',
+        // Its words give way first when the bar is narrow; the name stays for a pointer and a reader.
+        label: 'Test on my site',
         align: 'end',
         body: html`<p class="ek-pop__title">See it on your site</p>
           <p class="ek-pop__text">Open your site in another tab, as someone it is for, and run this in the browser console. It shows straight away, whatever its trigger.</p>

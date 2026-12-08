@@ -62,6 +62,20 @@ export const EDITOR_KIT_JS = `
     if (open) { open.open = false; var s = open.querySelector('summary'); if (s) s.focus(); }
   });
 
+  // How tall the page's top bar is, so what sticks under it (the preview, a step scrolled to)
+  // clears it when its buttons wrap onto a second line.
+  var topbar = document.querySelector('.db-top');
+  var under = 0;
+  function pin() {
+    if (!topbar) return;
+    // On a phone the bar scrolls away with the page, and nothing sticks under it.
+    under = getComputedStyle(topbar).position === 'sticky' ? topbar.offsetHeight : 0;
+    document.documentElement.style.setProperty('--ek-top', under + 'px');
+  }
+  pin();
+  if (topbar && window.ResizeObserver) new ResizeObserver(pin).observe(topbar);
+  window.addEventListener('resize', pin);
+
   // One summary open at a time where the browser does not group <details name>.
   document.querySelectorAll('details[data-ek-accordion]').forEach(function (section) {
     section.addEventListener('toggle', function () {
@@ -69,6 +83,17 @@ export const EDITOR_KIT_JS = `
       document.querySelectorAll('details[data-ek-accordion]').forEach(function (other) {
         if (other !== section && other.open && other.getAttribute('name') === section.getAttribute('name')) other.open = false;
       });
+    });
+  });
+
+  // A step opened by hand comes back into view when closing the one above it carried it off.
+  document.querySelectorAll('details.ek-step > summary').forEach(function (summary) {
+    summary.addEventListener('click', function () {
+      var step = summary.parentElement;
+      setTimeout(function () {
+        if (!step.open) return;
+        if (step.getBoundingClientRect().top < under + 8) step.scrollIntoView({ block: 'start' });
+      }, 0);
     });
   });
 

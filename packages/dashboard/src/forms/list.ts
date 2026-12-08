@@ -2,8 +2,9 @@
  * The Forms front page, and where a new form starts.
  *
  * The list: every form with its kind, whether it is live, where it shows,
- * and how it is converting, with results, submissions, duplicate and
- * archive on each. Under it, importing a form exported as JSON.
+ * and how it is converting. A row opens its form; results, submissions,
+ * duplicate and archive are in the row's menu. Under it, importing a form
+ * exported as JSON.
  *
  * The gallery: a template for each kind of form, and a blank one. Choosing
  * one creates the form, switched off, and opens the builder on it.
@@ -21,8 +22,11 @@ import {
   card,
   empty,
   formatDateTime,
+  menuAction,
+  menuLink,
   percent,
   pill,
+  rowMenu,
   searchBox,
   segment,
 } from '../components.js';
@@ -101,10 +105,10 @@ ${
           'Try another search.',
           button('Show all', { href: base }),
         )
-      : html`<div class="db-tablewrap"><table class="db-table en-list">
+      : html`<div class="db-tablewrap db-tablewrap--menus"><table class="db-table en-list fb-list">
   <thead><tr>
     <th>Form</th><th>Kind</th><th>Live</th><th>Shows</th>
-    <th class="db-right">Views</th><th class="db-right">Sign-ups</th><th class="db-right">Converted</th><th><span class="db-visually-hidden">Actions</span></th>
+    <th>Views</th><th>Sign-ups</th><th>Converted</th><th><span class="db-visually-hidden">More actions</span></th>
   </tr></thead>
   <tbody>${join(shown.map((f) => row(context, f, stats.get(f.id))))}</tbody>
 </table></div>`
@@ -123,13 +127,13 @@ function where(form: Form): string {
 
 function row(context: DashboardContext, form: Form, stats: FormSummaryStats | undefined): RawHtml {
   const href = `${context.basePath}/forms/${encodeURIComponent(form.id)}`;
+  const name = form.name || form.id;
+  // The name's link covers the row, so anywhere on it opens the form; the switch and the menu
+  // sit above it. The form's id and version are in the form itself, where they are used.
   return html`<tr>
-  <td>
-    <a class="db-link en-list__name" href="${href}">${form.name || form.id}</a>
-    <span class="db-muted en-list__id">${form.id} · v${form.version}${form.archivedAt ? ' · archived' : ''}</span>
-  </td>
-  <td>${pill('accent', TYPE_LABELS[form.type])}</td>
-  <td>
+  <td><a class="db-link en-list__name fb-list__open" href="${href}">${name}</a></td>
+  <td data-col="Kind">${pill('accent', TYPE_LABELS[form.type])}</td>
+  <td class="fb-list__act" data-col="Live">
     ${
       form.archivedAt
         ? pill('neutral', 'Archived')
@@ -142,23 +146,25 @@ function row(context: DashboardContext, form: Form, stats: FormSummaryStats | un
     </form>`
     }
   </td>
-  <td class="db-muted">${where(form)}</td>
-  <td class="db-right db-nums">${String(stats?.views ?? 0)}</td>
-  <td class="db-right db-nums">${String(stats?.trusted ?? 0)}</td>
-  <td class="db-right db-nums">${percent(stats?.conversionRate ?? null)}</td>
-  <td>
-    <div class="db-rowactions">
-      ${button('Results', { href: `${href}/results` })}
-      ${button('Submissions', { href: `${href}/submissions` })}
-      <form method="post" action="${href}"><input type="hidden" name="action" value="duplicate">${button('Duplicate')}</form>
-      ${
-        form.archivedAt
-          ? html`<form method="post" action="${href}"><input type="hidden" name="action" value="unarchive">${button('Restore')}</form>`
-          : html`<form method="post" action="${href}" data-confirm="Archive ${form.name || form.id}? It stops showing; its submissions stay.">
-        <input type="hidden" name="action" value="delete">${button('Archive', { tone: 'danger' })}
-      </form>`
-      }
-    </div>
+  <td class="db-muted" data-col="Shows">${where(form)}</td>
+  <td class="db-nums" data-col="Views">${String(stats?.views ?? 0)}</td>
+  <td class="db-nums" data-col="Sign-ups">${String(stats?.trusted ?? 0)}</td>
+  <td class="db-nums" data-col="Converted">${percent(stats?.conversionRate ?? null)}</td>
+  <td class="fb-list__act fb-list__more">
+    ${rowMenu(`More actions for ${name}`, [
+      menuLink('Results', `${href}/results`, 'reports'),
+      menuLink('Submissions', `${href}/submissions`, 'inbox'),
+      menuAction('Duplicate', { href, action: 'duplicate', glyph: 'plus' }),
+      form.archivedAt
+        ? menuAction('Restore', { href, action: 'unarchive', glyph: 'refresh' })
+        : menuAction('Archive', {
+            href,
+            action: 'delete',
+            glyph: 'trash',
+            danger: true,
+            confirm: `Archive ${name}? It stops showing; its submissions stay.`,
+          }),
+    ])}
   </td>
 </tr>`;
 }

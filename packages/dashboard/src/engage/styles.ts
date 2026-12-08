@@ -105,7 +105,8 @@ ${triggerRules}
 .eg-trig-add { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .eg-trig-add .ek-field__hint { margin: 0; }
 [data-for-frequency] { display: none; }
-.ek-sum__panel:has([data-frequency-mode] option[value='every']:checked) [data-for-frequency] { display: flex; }
+:is(.ek-sum__panel, .ek-step__panel):has([data-frequency-mode] option[value='every']:checked) [data-for-frequency] { display: flex; }
+.eg-dates { padding-top: 12px; border-top: 1px dashed var(--hw-hairline); }
 .eg-date { width: 168px; flex: none; padding: 0 8px 0 10px; font-size: 12px; }
 .eg-id { display: inline-flex; align-items: center; height: 36px; padding: 0 11px; border-radius: 10px; background: var(--hw-inner); border: 1px solid var(--hw-hairline); font-size: 12px; }
 .eg-missing { display: flex; flex-direction: column; gap: 8px; }
@@ -137,7 +138,10 @@ ${triggerRules}
 .en-template__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .en-template__title { font-size: 13.5px; font-weight: 600; color: var(--hw-ink); }
 .en-template__desc { font-size: 12.5px; line-height: 1.45; color: var(--hw-muted); }
+.en-template__meta { font-size: 11.5px; color: var(--hw-muted); margin-top: 2px; }
 .en-template--blank { background: var(--hw-inner); box-shadow: none; }
+/* An engagement's Results tab: the same page shell as its editor, with room around the cards. */
+.ek-results { padding: 18px 20px 48px; max-width: 1120px; }
 .en-big { font-size: 30px; font-weight: 700; margin: 0; letter-spacing: -.02em; }
 .en-comments { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 .en-comments li { padding: 10px 12px; border-radius: 12px; background: var(--hw-inner); font-size: 13.5px; }

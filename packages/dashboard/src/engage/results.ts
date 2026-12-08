@@ -23,7 +23,6 @@ import {
   stat,
 } from '../components.js';
 import type { DashboardContext } from '../layout.js';
-import { KIND_LABELS } from './templates.js';
 
 export const RANGES = ['7d', '30d', '90d'] as const;
 export type Range = (typeof RANGES)[number];
@@ -54,7 +53,9 @@ export function resultsPage(
   const s = results.stats;
   const goal = engagement.kind === 'tour' || engagement.kind === 'survey' ? 'finished' : 'clicked';
 
-  return html`<div class="db-toolbar">
+  // `.ek-editor` keeps the editor's page shell (the icon rail, the white top bar) on its Results tab.
+  return html`<div class="ek-editor ek-results">
+<div class="db-toolbar">
   ${segment(
     RANGES.map((r) => ({
       label: RANGE_LABELS[r],
@@ -62,8 +63,6 @@ export function resultsPage(
       current: r === range,
     })),
   )}
-  <span style="flex:1"></span>
-  ${button('Edit', { href: base, glyph: 'engage' })}
 </div>
 <div class="db-grid db-grid--4" style="margin-bottom:14px">
   ${stat('Impressions', String(s.seen))}
@@ -78,7 +77,8 @@ ${card(
   <p class="db-muted">${s.conversions} of ${s.seen}, from ${s.people} ${s.people === 1 ? 'person' : 'people'}.</p>`,
 )}
 ${results.funnel ? funnelCard(engagement, results.funnel) : null}
-${results.survey ? surveyCards(context, engagement as SurveyEngagement, results, sessions, range) : null}`;
+${results.survey ? surveyCards(context, engagement as SurveyEngagement, results, sessions, range) : null}
+</div>`;
 }
 
 function funnelCard(
@@ -211,11 +211,4 @@ function comments(q: QuestionResult): RawHtml | null {
         html`<li>${c.score === null ? null : html`<span class="db-pill db-pill--neutral">${c.score}</span> `}${c.text}</li>`,
     ),
   )}</ul>`;
-}
-
-export function resultsHeader(engagement: Engagement): { title: string; subtitle: string } {
-  return {
-    title: engagement.name || engagement.id,
-    subtitle: `${KIND_LABELS[engagement.kind]} results`,
-  };
 }

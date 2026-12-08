@@ -400,25 +400,36 @@ describe('the layout', () => {
       return at;
     });
 
-  it('puts the type first, then its look, then its content, then who sees it and when, then the preview', async () => {
+  it('reads as five numbered steps beside the preview, with the first open', async () => {
     const html = await page('/engage/new?template=announcement');
     const at = order(
       html,
-      'class="ek-types"',
+      'id="en-step-content" open',
       '>Layout and size<',
       '>Slides<',
-      'Who sees it, and when',
+      '>Details<',
+      'id="en-step-audience"',
+      'id="en-step-when"',
+      'id="en-step-frequency"',
+      'id="en-step-goal"',
       'aria-label="Live preview"',
     );
     expect(at).toEqual([...at].sort((a, b) => a - b));
-    expect(html).toMatch(/aria-current="true"[^>]*>[\s\S]*?Modal/);
+    // The steps layout: no side column, and no row of types to choose from again.
+    expect(html).toContain('class="ek-layout ek-layout--steps"');
+    expect(html).not.toContain('ek-col--side');
+    expect(html).not.toContain('class="ek-types"');
+    // One step is open; each has its number, its title and its sentence.
+    expect(html.match(/<details class="ek-step"[^>]* open>/g)).toHaveLength(1);
+    const titles = [...html.matchAll(/<h2 class="ek-step__title">([^<]+)</g)].map((m) => m[1]);
+    expect(titles).toEqual(['What it says', 'Who sees it', 'When it shows', 'How often', 'Goal']);
+    for (const key of ['content', 'audience', 'when', 'frequency', 'goal']) {
+      expect(html).toContain(`data-summary="${key}"`);
+    }
     // Every look option is one click away, and posts like a select.
     expect(html).toContain('name="modal.mediaPosition" value="top" checked');
     expect(html).toContain('name="modal.progress" value="dots" checked');
-    for (const key of ['audience', 'trigger', 'frequency', 'goal']) {
-      expect(html).toContain(`data-summary="${key}"`);
-    }
-    expect(html).toContain('Anything left closed keeps its setting.');
+    expect(html).toContain('A closed step keeps its settings.');
     // Who can see it: one click away, as a segmented control.
     expect(html).toMatch(
       /name="targeting\.audience" value="all" checked[^>]*><span class="ek-seg__label">Everyone</,
@@ -431,6 +442,45 @@ describe('the layout', () => {
     );
     // Save sits in the header too, outside the form it submits.
     expect(html).toMatch(/<button[^>]*form="en-editor"[^>]*name="action" value="save"/);
+  });
+
+  it('keeps the dates with when it shows, and explains the priority with how often', async () => {
+    const html = await page('/engage/new?template=announcement');
+    // One step's markup: from its id to the next step's, or to the preview after the last.
+    const step = (key: string) => {
+      const from = html.indexOf(`id="en-step-${key}"`);
+      const next = html.indexOf('id="en-step-', from + 1);
+      return html.slice(from, next === -1 ? html.indexOf('aria-label="Live preview"') : next);
+    };
+    expect(step('when')).toContain('name="schedule.start"');
+    expect(step('when')).toContain('name="schedule.end"');
+    expect(step('frequency')).not.toContain('name="schedule.start"');
+    expect(step('frequency')).toContain('name="priority:num"');
+    expect(step('frequency')).toContain(
+      'When several qualify at the same moment, the higher number shows first',
+    );
+    expect(step('audience')).toContain('name="targeting.pages.include:lines"');
+  });
+
+  it('shows its kind and the Build and Results tabs in the top bar', async () => {
+    const fresh = await page('/engage/new?template=onboarding-tour');
+    expect(fresh).toMatch(/class="ek-kind ek-tone--mint">[\s\S]*?Tour<\/span>/);
+    expect(fresh).toContain('<span class="ek-tab" aria-current="page">Build</span>');
+    // Nothing to count until it is saved.
+    expect(fresh).toContain(
+      '<span class="ek-tab" aria-disabled="true" title="Save it to see its results">Results</span>',
+    );
+
+    await seed({ id: 'hello', kind: 'modal', name: 'Hello', title: 'Hi' });
+    const saved = await page('/engage/hello');
+    expect(saved).toMatch(/class="ek-kind ek-tone--peach">[\s\S]*?Modal<\/span>/);
+    expect(saved).toContain(`<a class="ek-tab" href="${BASE}/engage/hello/results">Results</a>`);
+
+    const results = await page('/engage/hello/results');
+    expect(results).toContain('<h1 class="ek-crumb__title">Hello</h1>');
+    expect(results).toContain(`<a class="ek-tab" href="${BASE}/engage/hello">Build</a>`);
+    expect(results).toContain('<span class="ek-tab" aria-current="page">Results</span>');
+    expect(results).toContain('Impressions');
   });
 
   it('keeps a tour step to its own tooltip and how it moves on, under the tour’s look', async () => {
@@ -487,14 +537,36 @@ describe('the layout', () => {
     await new SettingsStore(db).update({ engage: { limits: { perSession: 1 } } });
 
     const html = await page('/engage/pricing');
-    expect(html).toContain('Signed-in people on /pricing, on desktop');
+    expect(html).toContain('Top of the page, inline: “Hi”.');
+    expect(html).toContain('Signed-in people on /pricing, on desktop.');
     expect(html).toContain('2 match now');
-    expect(html).toContain('At 60% scroll');
-    expect(html).toContain('Again every 7 days');
+    expect(html).toContain('At 60% scroll.');
+    expect(html).toContain('Again every 7 days. Stops once they close or finish it.');
     expect(html).toContain('at most 1 per visit');
-    expect(html).toContain('Performance · last 30 days');
+    // Its numbers are on the Results tab, not under the preview.
+    expect(html).not.toContain('Performance · last 30 days');
     // Closed until something in it needs fixing.
-    expect(html).not.toMatch(/id="en-rule-audience" open/);
+    expect(html).not.toMatch(/id="en-step-audience" open/);
+    expect(html).not.toContain('Needs fixing');
+  });
+
+  it('opens the first step that needs fixing, and marks every step that does', async () => {
+    const form = set(
+      set(
+        set(formFrom(await page('/engage/new?template=announcement')), 'id', 'broken'),
+        'triggers.0.type',
+        'click',
+      ),
+      'schedule.start',
+      'not a date',
+    );
+    const refused = await post('/engage/new', [...form, ['action', 'save']]);
+    expect(refused.status).toBe(400);
+    const html = await refused.text();
+    expect(html).toMatch(/id="en-step-when" open data-problem>/);
+    expect(html.match(/<details class="ek-step"[^>]* open/g)).toHaveLength(1);
+    expect(html.match(/class="ek-step__flag">Needs fixing</g)).toHaveLength(1);
+    expect(html).toContain('Each is marked in its step.');
   });
 
   it('sends the summaries back with every preview draft', async () => {
@@ -510,8 +582,11 @@ describe('the layout', () => {
     const data = (await (await post('/engage/_draft', form)).json()) as {
       summaries: Record<string, string>;
     };
-    expect(data.summaries.trigger).toBe('at 40% scroll');
-    expect(data.summaries.audience).toBe('Everyone');
+    expect(data.summaries.when).toBe('At 40% scroll.');
+    expect(data.summaries.audience).toBe('Everyone, on every page.');
+    expect(data.summaries.content).toMatch(/^One slide, media on top: “.+”\.?$/);
+    expect(data.summaries.frequency).toBe('Once per person. Stops once they close or finish it.');
+    expect(data.summaries.moment).toBe('At 40% scroll, on every page');
   });
 });
 
@@ -717,9 +792,8 @@ describe('the editor, drawn with the editor kit', () => {
     expect(html).toMatch(
       /class="ek-toggle"[^>]*><input type="hidden" name="enabled:bool" value="false">/,
     );
-    // The preview, loading until the widget says it is ready, and how it is doing.
+    // The preview, loading until the widget says it is ready.
     expect(html).toContain('data-state="loading"');
-    expect(html).toContain('Performance · last 30 days');
   });
 
   it('pauses and puts live again from the header, saving the form as it goes', async () => {
@@ -938,8 +1012,9 @@ describe('several triggers', () => {
     expect(html).toContain('id="en-triggers.1"');
     // The next likely one is offered: exit intent.
     expect(html).toMatch(/name="triggers\.1\.type"[^>]*>[\s\S]*?<option value="exit" selected>/);
-    // The rules section opens on it.
-    expect(html).toMatch(/id="en-rule-trigger" open/);
+    // Its step opens on it, and it is the only one open.
+    expect(html).toMatch(/id="en-step-when" open/);
+    expect(html.match(/<details class="ek-step"[^>]* open/g)).toHaveLength(1);
 
     const saved = await post('/engage/new', [
       ...set(formFrom(html), 'triggers.0.type', 'scroll'),
@@ -950,7 +1025,7 @@ describe('several triggers', () => {
     expect(either?.triggers).toEqual([{ type: 'scroll', percent: 50 }, { type: 'exit' }]);
 
     const editor = await page('/engage/either');
-    expect(editor).toContain('At 50% scroll, or when they go to leave, on desktop');
+    expect(editor).toContain('At 50% scroll, or when they go to leave, on desktop.');
     expect(editor).toContain('whichever of 2 comes first');
   });
 

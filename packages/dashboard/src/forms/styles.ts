@@ -81,6 +81,23 @@ ${triggerRules}
 [id^='en-fields.'], [id^='en-giveaway.actions.'], [id^='en-variants.'] { scroll-margin-top: 90px; }
 
 /* ------------------------------------------------------ list and gallery */
+.fb-list tbody tr { position: relative; }
+.fb-list__open::after { content: ''; position: absolute; inset: 0; }
+.fb-list__act > * { position: relative; z-index: 1; }
+.fb-list__more { width: 1%; text-align: end; }
+.fb-list tr:has(.db-more[open]) { z-index: 2; }
+/* On a phone a row is a short card: the name, then each column with its heading beside it. */
+@media (max-width: 700px) {
+  .fb-list, .fb-list tbody, .fb-list tr, .fb-list td { display: block; }
+  .fb-list thead { display: none; }
+  .fb-list tbody tr { padding: 14px 16px; border-top: 1px solid var(--hw-hairline); }
+  .fb-list tbody tr:first-child { border-top: 0; }
+  .fb-list td { padding: 0; border: 0; }
+  .fb-list td:first-child { padding-inline-end: 44px; }
+  .fb-list td[data-col] { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; justify-items: start; margin-top: 8px; }
+  .fb-list td[data-col]::before { content: attr(data-col); font-size: 12px; color: var(--hw-muted); }
+  .fb-list td.fb-list__more { position: absolute; top: 8px; inset-inline-end: 8px; width: auto; }
+}
 .fb-note { margin: 8px 2px 14px; }
 .fb-fold > summary { cursor: pointer; list-style: none; }
 .fb-fold > summary::-webkit-details-marker { display: none; }

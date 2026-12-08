@@ -1,7 +1,7 @@
 /**
- * The "Who sees it, and when" column in words: one plain sentence each for
- * the audience, the trigger, the frequency and the goal, so an engagement's
- * rules can be read without opening a single control.
+ * The editor's steps in words: one plain sentence each for what it says, who
+ * sees it, when it shows, how often and its goal, so an engagement can be
+ * read without opening a single control.
  *
  * The same sentences come back with every preview draft, so they follow the
  * controls as they change.
@@ -9,10 +9,18 @@
 
 import { type Engagement, isEventCondition, isGroup } from '@helpwell/core/repos';
 import { formatDate } from '../components.js';
+import { itemTitle } from './content.js';
 
 export interface Summaries {
+  /** What it says: how much of it there is, how it sits, and its first words. */
+  content: string;
   audience: string;
+  /** The trigger alone, lower case, to go inside another sentence. */
   trigger: string;
+  /** The dates it runs between, as a sentence; empty when it has none. */
+  dates: string;
+  /** When it shows: the trigger, then its dates. */
+  when: string;
   frequency: string;
   goal: string;
   /** Where and when together, for the line under the preview. */
@@ -30,13 +38,67 @@ export function summaries(
   options: { segmentName?: string | null; locale?: string; timeZone?: string } = {},
 ): Summaries {
   const where = pagesText(e);
+  const trigger = triggerText(e);
+  const dates = datesText(e, options);
   return {
+    content: contentText(e),
     audience: audienceText(e, where, options.segmentName ?? null),
-    trigger: triggerText(e),
-    frequency: frequencyText(e, options),
+    trigger,
+    dates,
+    when: `${capitalise(trigger)}.${dates ? ` ${dates}` : ''}`,
+    frequency: frequencyText(e),
     goal: goalText(e),
-    moment: `${capitalise(triggerText(e))}${where ? `, ${where}` : ''}`,
+    moment: `${capitalise(trigger)}, ${where}`,
   };
+}
+
+/** `lead: “its first words”.`, or the lead alone when nothing is written yet. */
+function withWords(lead: string, words: string): string {
+  if (!words) return `${lead}.`;
+  return `${lead}: “${words}”${/[.!?…]$/.test(words) ? '' : '.'}`;
+}
+
+const count = (n: number, one: string, many: string, none: string) =>
+  n === 0 ? none : n === 1 ? `One ${one}` : `${n} ${many}`;
+
+function contentText(e: Engagement): string {
+  switch (e.kind) {
+    case 'modal': {
+      // A form's rules are worded through a modal stand-in that has no slides.
+      const slides = e.modal?.slides ?? [];
+      const layout = { top: 'media on top', side: 'side by side', background: 'full-bleed' }[
+        e.modal?.mediaPosition ?? 'top'
+      ];
+      return withWords(
+        `${count(slides.length, 'slide', 'slides', 'No slides yet')}, ${layout}`,
+        itemTitle(slides[0]?.blocks ?? [], ''),
+      );
+    }
+    case 'banner':
+      return withWords(
+        `${e.banner.position === 'bottom' ? 'Bottom' : 'Top'} of the page, ${e.banner.style === 'floating' ? 'floating over it' : 'inline'}`,
+        itemTitle(e.banner.blocks, ''),
+      );
+    case 'hotspot':
+      return withWords(
+        e.hotspot.target
+          ? `A beacon on ${e.hotspot.target}`
+          : 'A beacon with no element chosen yet',
+        itemTitle(e.hotspot.blocks, ''),
+      );
+    case 'tour':
+      return withWords(
+        count(e.tour.steps.length, 'step', 'steps', 'No steps yet'),
+        itemTitle(e.tour.steps[0]?.blocks ?? [], ''),
+      );
+    case 'survey': {
+      const prompt = e.survey.questions[0]?.prompt.trim() ?? '';
+      return withWords(
+        count(e.survey.questions.length, 'question', 'questions', 'No questions yet'),
+        prompt.length > 60 ? `${prompt.slice(0, 57)}…` : prompt,
+      );
+    }
+  }
 }
 
 function audienceText(e: Engagement, where: string, segmentName: string | null): string {
@@ -48,23 +110,22 @@ function audienceText(e: Engagement, where: string, segmentName: string | null):
     const leaves = countLeaves(t.conditions);
     parts.push(`matching ${leaves === 1 ? 'one condition' : `${leaves} conditions`}`);
   }
-  let text = parts.join(' ');
-  if (where) text += ` ${where}`;
+  // "Everyone on /pricing", but "Everyone, on every page".
+  let text = `${parts.join(' ')}${where.startsWith('on every page') ? ',' : ''} ${where}`;
   if (t.devices.length === 1) text += `, on ${t.devices[0] === 'mobile' ? 'phones' : 'desktop'}`;
   if (t.devices.length === 0) text += ', on no device';
   if (t.referrer.include.length > 0) text += `, from ${list(t.referrer.include)}`;
   const campaigns = [...t.utm.source, ...t.utm.campaign];
   if (campaigns.length > 0) text += `, from ${list(campaigns)}`;
   if (t.languages.length > 0) text += `, in ${list(t.languages)}`;
-  return text;
+  return `${text}.`;
 }
 
 function pagesText(e: Engagement): string {
   const { include, exclude } = e.targeting.pages;
   const everywhere = include.length === 0 || include.includes('**');
-  let text = everywhere ? '' : `on ${list(include)}`;
-  if (exclude.length > 0) text += `${text ? ' ' : ''}except ${list(exclude)}`;
-  return text;
+  const text = everywhere ? 'on every page' : `on ${list(include)}`;
+  return exclude.length > 0 ? `${text} except ${list(exclude)}` : text;
 }
 
 /** Each trigger in words, "or" between them: whichever happens first. */
@@ -100,7 +161,17 @@ function oneTrigger(t: Engagement['triggers'][number]): string {
   }
 }
 
-function frequencyText(e: Engagement, options: { locale?: string; timeZone?: string }): string {
+/** The dates it runs between, which belong with when it shows. */
+function datesText(e: Engagement, options: { locale?: string; timeZone?: string }): string {
+  const date = (iso: string) => formatDate(iso, options);
+  const { start, end } = e.schedule;
+  if (start && end) return `Runs ${date(start)} to ${date(end)}.`;
+  if (start) return `Starts ${date(start)}.`;
+  if (end) return `Stops ${date(end)}.`;
+  return '';
+}
+
+function frequencyText(e: Engagement): string {
   const f = e.frequency;
   let text =
     f === 'once'
@@ -108,14 +179,10 @@ function frequencyText(e: Engagement, options: { locale?: string; timeZone?: str
       : f === 'always'
         ? 'Every time the rules match'
         : `Again every ${f.everyDays} ${f.everyDays === 1 ? 'day' : 'days'}`;
-  text += '. Stops once they close or finish it';
-  const date = (iso: string) => formatDate(iso, options);
-  const { start, end } = e.schedule;
-  if (start && end) text += `. ${date(start)} to ${date(end)}`;
-  else if (start) text += `. From ${date(start)}`;
-  else if (end) text += `. Until ${date(end)}`;
-  if (e.priority > 0) text += `. Priority ${e.priority}`;
-  return `${text}.`;
+  text += '. Stops once they close or finish it.';
+  // Said only when it is set: most engagements leave the order alone.
+  if (e.priority > 0) text += ` Priority ${e.priority}: it goes ahead of lower ones.`;
+  return text;
 }
 
 function goalText(e: Engagement): string {

@@ -25,13 +25,15 @@ export const PREVIEW_STATES = [
   { id: 'launcher', label: 'Launcher closed' },
   { id: 'badge', label: 'Launcher with an unread badge' },
   { id: 'opening', label: 'Widget opening' },
+  { id: 'home', label: 'Home screen' },
+  { id: 'conversation', label: 'A conversation' },
   { id: 'teammate', label: 'Incoming teammate message' },
   { id: 'stacked', label: 'Several stacked messages' },
   { id: 'proactive', label: 'Proactive message over the launcher' },
   { id: 'answer', label: 'AI answer with a source' },
   { id: 'email', label: 'Email card for a visitor who leaves' },
   { id: 'banner', label: 'Banner' },
-  { id: 'popup', label: 'Pop-up' },
+  { id: 'popup', label: 'Modal' },
 ] as const;
 
 export type PreviewStateId = (typeof PREVIEW_STATES)[number]['id'];
@@ -39,6 +41,8 @@ export type PreviewStateId = (typeof PREVIEW_STATES)[number]['id'];
 export interface PreviewShowOptions {
   /** The number on the launcher's badge (`badge`). A count over 9 reads "9+". Default 1. */
   count?: number;
+  /** Which Home screen `home` draws: a page version's id, or `default`. Default: this page's. */
+  version?: string;
 }
 
 export interface WidgetPreview {
@@ -52,6 +56,11 @@ export interface WidgetPreview {
   show(state: PreviewStateId | string, options?: PreviewShowOptions): Promise<boolean>;
   /** Take the made-up state away and let the live content back. */
   reset(): void;
+  /**
+   * Stand-ins for Home blocks with nothing to show yet (no articles, no status page, an empty
+   * card), so a settings page can see every block where it sits. Kept across `reset()`.
+   */
+  samples(on: boolean): void;
   destroy(): void;
 }
 
@@ -79,6 +88,7 @@ const TOUCHED = [
   'proactiveUnread',
   'outbox',
   'unread',
+  'homeVersion',
 ] as const satisfies readonly (keyof State)[];
 
 /** The widget with nothing going on: closed, on Home, no thread, nothing waiting by the launcher. */
@@ -93,6 +103,7 @@ const CLEAN: Partial<State> = {
   proactiveUnread: 0,
   outbox: null,
   unread: 0,
+  homeVersion: null,
 };
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -275,6 +286,30 @@ export function createPreview(host: PreviewHost): WidgetPreview {
         if (mine === turn) host.open();
       },
 
+      async home({ version }) {
+        if (version) store.set({ homeVersion: version });
+        host.open({ name: 'home' });
+      },
+
+      async conversation(_options, mine) {
+        // A short exchange, all at once: enough bubbles on both sides to judge their shape.
+        store.set({
+          messages: [
+            message('customer', 'Hi! Can I add a teammate on the Starter plan?'),
+            message(
+              'agent',
+              'Yes. Starter includes three teammates. Open **Settings**, then **Team**, and choose **Invite**.',
+            ),
+            message('customer', 'Perfect, thank you.'),
+            message('human', 'Any time. Sam here if you need anything else.', {
+              authorName: 'Sam',
+            }),
+          ],
+        });
+        host.open(CHAT);
+        await showNewest(mine);
+      },
+
       async teammate(_options, mine) {
         store.set({
           messages: [message('customer', 'Can you change the email address on my invoice?')],
@@ -354,10 +389,9 @@ export function createPreview(host: PreviewHost): WidgetPreview {
         );
         store.set({
           messages: [message('customer', 'Can I get a refund for last month?'), asked],
-          emailAsk: {
-            messageId: asked.id,
-            reason: 'If you leave this page, we will email the reply to this address.',
-          },
+          // No reason of the agent's own: the card shows its title, the boxes Chat asks for and
+          // the consent line, as a visitor sees it.
+          emailAsk: { messageId: asked.id },
         });
         host.open(CHAT);
         await showNewest(mine);
@@ -394,6 +428,10 @@ export function createPreview(host: PreviewHost): WidgetPreview {
       if (mine !== turn) return false;
       current = id as PreviewStateId;
       return true;
+    },
+
+    samples(on) {
+      store.set({ samples: on });
     },
 
     reset() {

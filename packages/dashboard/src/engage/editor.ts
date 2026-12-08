@@ -1,23 +1,27 @@
 /**
  * The engage editor: one page per engagement, one form, a live preview.
  *
- * Drawn with the editor kit, as the design canvas's message editors: three
- * columns, left to right, in the order the decisions are made.
+ * Drawn with the editor kit as five numbered steps beside the preview, in the
+ * order the decisions are made. One step is open at a time; the others read
+ * as a sentence that says what is set:
  *
- *   1. The message itself: what kind it is (chosen first); then how it looks
- *      and where it sits, for the whole of it; then its content (slides,
- *      steps, questions: a list, then the one being edited).
- *   2. Who sees it, and when: the audience, the trigger, the frequency and
- *      the goal, each a one-line summary that opens its controls in place,
- *      one at a time. Anything left closed keeps its setting, because a
- *      closed section's controls are still in the form.
- *   3. The live preview, pinned while the page scrolls, with how it is doing.
+ *   1. What it says: how it looks and where it sits, then its content
+ *      (slides, steps, questions: a list, then the one being edited), then
+ *      what the team calls it.
+ *   2. Who sees it: the audience and the pages.
+ *   3. When it shows: the trigger, and the dates it runs between.
+ *   4. How often: the frequency, the cap across messages, the priority.
+ *   5. Goal: what counts as reaching it.
+ *
+ * Its kind is chosen before the editor opens (the gallery), and shown as a
+ * chip in the top bar, beside the Build and Results tabs. A closed step keeps
+ * its settings, because its controls are still in the form.
  *
  * The form is plain HTML and works without JavaScript: Save posts it, and the
  * add, remove and move buttons post it too and come back with the draft
  * changed, unsaved. With JavaScript, every change is also posted to `_draft`,
  * and what comes back is handed to the preview frame, where the widget's own
- * engage renderer draws it (preview-page.ts), and fills the summaries in.
+ * engage renderer draws it (preview-page.ts), and fills the sentences in.
  */
 
 import {
@@ -30,16 +34,16 @@ import {
   type SegmentSummary,
 } from '@helpwell/core/repos';
 import { html, type RawHtml, raw } from '@helpwell/ui';
-import { notice, percent } from '../components.js';
+import { notice } from '../components.js';
 import { managedContent } from '../content-mode.js';
 import {
   card,
   editorShell,
   type KitIconName,
-  performanceCard,
   previewPanel,
+  stepRow,
+  stepsColumn,
   type Tone,
-  typeTiles,
 } from '../editor-kit/index.js';
 import type { DashboardContext } from '../layout.js';
 import { setupPromptPanel } from '../setup-prompt.js';
@@ -49,8 +53,8 @@ import { checkBox, type Fields, hidden, textBox } from './fields.js';
 import { lookCard } from './look.js';
 import { engagePreviewPromptSpec } from './prompts.js';
 import { summaries } from './summaries.js';
-import { KIND_HINTS, KIND_LABELS } from './templates.js';
-import { whoColumn } from './who.js';
+import { KIND_LABELS } from './templates.js';
+import { ruleSteps } from './who.js';
 
 export interface EditorView {
   engagement: Engagement;
@@ -77,8 +81,6 @@ export interface EditorView {
   siteHost?: string;
 }
 
-const KINDS: EngagementKind[] = ['modal', 'banner', 'hotspot', 'tour', 'survey'];
-
 export const KIND_LOOK: Record<EngagementKind, { icon: KitIconName; tone: Tone }> = {
   modal: { icon: 'popup', tone: 'peach' },
   banner: { icon: 'banner', tone: 'butter' },
@@ -99,14 +101,14 @@ const TRIGGER_ICONS: Record<Engagement['triggers'][number]['type'], KitIconName>
   manual: 'code',
 };
 
-/** Which rules section holds a field, so a problem opens the right one. */
-function sectionOf(path: string): 'audience' | 'trigger' | 'frequency' | null {
+export type StepKey = 'content' | 'audience' | 'when' | 'frequency' | 'goal';
+
+/** Which step holds a field, so a problem or a structural edit opens the right one. */
+export function stepOf(path: string): StepKey {
   if (path.startsWith('targeting')) return 'audience';
-  if (path.startsWith('trigger')) return 'trigger';
-  if (path.startsWith('schedule') || path.startsWith('frequency') || path === 'priority') {
-    return 'frequency';
-  }
-  return null;
+  if (path.startsWith('trigger') || path.startsWith('schedule')) return 'when';
+  if (path.startsWith('frequency') || path === 'priority') return 'frequency';
+  return 'content';
 }
 
 export function editorPage(context: DashboardContext, view: EditorView): RawHtml {
@@ -126,55 +128,62 @@ export function editorPage(context: DashboardContext, view: EditorView): RawHtml
   const problems = fields.errors.size;
   const segmentName = view.segments.find((s) => s.id === e.targeting.segmentId)?.name ?? null;
   const said = summaries(e, { segmentName, locale: context.locale, timeZone: context.timeZone });
-  const open = new Set(
-    [...fields.errors.keys(), view.focus ?? ''].map(sectionOf).filter((s) => s !== null),
-  );
+  // One step is open: where a structural edit just happened, else the first that needs fixing,
+  // else the first. The rest say so on their row when something in them needs fixing.
+  const broken = new Set([...fields.errors.keys()].map(stepOf));
+  const order: StepKey[] = ['content', 'audience', 'when', 'frequency', 'goal'];
+  const open: StepKey = view.focus
+    ? stepOf(view.focus)
+    : (order.find((key) => broken.has(key)) ?? 'content');
 
-  const main = html`${view.flash ?? null}${
-    problems > 0
-      ? notice(
-          'bad',
-          `${problems === 1 ? 'One thing needs' : `${problems} things need`} fixing before this can be saved. Each is marked below.`,
-        )
-      : null
-  }
-  ${typeTiles({
-    label: 'Type',
-    current: e.kind,
-    choices: KINDS.map((k) => ({
-      value: k,
-      label: KIND_LABELS[k],
-      ...KIND_LOOK[k],
-      // A saved engagement keeps its type: its content only fits that kind.
-      href: view.isNew ? `${base}/new?template=blank-${k}` : null,
-      title:
-        view.isNew || k === e.kind
-          ? KIND_HINTS[k]
-          : 'A saved engagement keeps its type. Duplicate one, or start a new one, for another.',
-    })),
-  })}
-  ${lookCard(e, fields, { timeZone: context.timeZone })}
-  ${contentCards(e, fields, blocks, view.focus ?? null)}
-  ${detailsCard(e, fields, view.isNew)}
-  <p class="ek-foot">${
-    managedContent(context)
-      ? 'Saved here. Once it is live, it shows from the next page load.'
-      : html`Saved to settings. <code>helpwell settings pull</code> copies them into your repo.`
-  }</p>`;
+  const parts = [
+    {
+      key: 'content' as const,
+      title: 'What it says',
+      note: KIND_HINTS_SHORT[e.kind],
+      summary: said.content,
+      body: html`${lookCard(e, fields, { timeZone: context.timeZone })}
+      ${contentCards(e, fields, blocks, view.focus ?? null)}
+      ${detailsCard(e, fields, view.isNew)}`,
+    },
+    ...ruleSteps({
+      context,
+      e,
+      fields,
+      said,
+      segments: view.segments,
+      contactFields: view.contactFields,
+      events: view.events,
+      audienceCount: view.audienceCount,
+      limits: view.limits,
+      conversionRate: view.stats?.conversionRate ?? null,
+      isNew: view.isNew,
+    }),
+  ];
 
-  const side = whoColumn({
-    context,
-    e,
-    fields,
-    said,
-    open,
-    segments: view.segments,
-    contactFields: view.contactFields,
-    events: view.events,
-    audienceCount: view.audienceCount,
-    limits: view.limits,
-    conversionRate: view.stats?.conversionRate ?? null,
-    isNew: view.isNew,
+  const main = stepsColumn({
+    label: 'Steps',
+    above: html`${view.flash ?? null}${
+      problems > 0
+        ? notice(
+            'bad',
+            `${problems === 1 ? 'One thing needs' : `${problems} things need`} fixing before this can be saved. Each is marked in its step.`,
+          )
+        : null
+    }`,
+    steps: parts.map((part, index) =>
+      stepRow({
+        ...part,
+        n: index + 1,
+        idPrefix: 'en-step-',
+        group: 'en-steps',
+        open: part.key === open,
+        problem: broken.has(part.key),
+      }),
+    ),
+    foot: managedContent(context)
+      ? 'A closed step keeps its settings. Once it is live, it shows from the next page load.'
+      : html`A closed step keeps its settings. Saved to settings: <code>helpwell settings pull</code> copies them into your repo.`,
   });
 
   const firstPage = e.targeting.pages.include.find((p) => !p.includes('*')) ?? '/';
@@ -199,8 +208,7 @@ export function editorPage(context: DashboardContext, view: EditorView): RawHtml
         )}
         ${setupPromptPanel('engage-preview', engagePreviewPromptSpec({ apiPath: context.apiPath }))}
       </div>
-      <noscript><p class="ek-field__hint">The live preview needs JavaScript. Everything else here works without it.</p></noscript>
-      ${view.isNew ? null : performance(context, e, view.stats)}`,
+      <noscript><p class="ek-field__hint">The live preview needs JavaScript. Everything else here works without it.</p></noscript>`,
   });
 
   return html`<form method="post" action="${action}" id="en-editor" class="ek-editor"
@@ -210,9 +218,18 @@ export function editorPage(context: DashboardContext, view: EditorView): RawHtml
         view.focus ? html` data-focus="en-${view.focus}"` : null
       }>
   ${hidden('kind', e.kind)}
-  ${editorShell({ basePath: context.basePath, main, side, preview })}
+  ${editorShell({ basePath: context.basePath, main, preview })}
 </form>`;
 }
+
+/** What the first step holds for each kind, beside its title while it is open. */
+const KIND_HINTS_SHORT: Record<EngagementKind, string> = {
+  modal: 'Layout, slides and name',
+  banner: 'Look, content and name',
+  hotspot: 'Beacon, content and name',
+  tour: 'Look, steps and name',
+  survey: 'Look, questions and name',
+};
 
 /**
  * The fields the composer offers to personalise with: a person's name and
@@ -304,52 +321,4 @@ function shortAudience(e: Engagement): string {
   const device = e.targeting.devices.length === 1 ? ` · ${e.targeting.devices[0]}` : '';
   const source = e.targeting.utm.source[0] ? ` · ${e.targeting.utm.source[0]}` : '';
   return `${who}${device}${source}`;
-}
-
-function performance(
-  context: DashboardContext,
-  e: Engagement,
-  stats: EngagementStats | null,
-): RawHtml {
-  const seen = stats?.seen ?? 0;
-  const goal =
-    e.kind === 'tour' || e.kind === 'survey'
-      ? 'Finished'
-      : e.kind === 'hotspot'
-        ? 'Opened'
-        : 'Clicked';
-  const dismissed = seen > 0 ? (stats?.dismissed ?? 0) / seen : null;
-  const results = `${context.basePath}/engage/${encodeURIComponent(e.id)}/results`;
-  return performanceCard({
-    label: 'Performance · last 30 days',
-    link: { href: results, label: 'Full report' },
-    stats: [
-      {
-        value: seen.toLocaleString('en'),
-        label: 'Shown',
-        percent: seen > 0 ? 100 : 0,
-        tone: 'lavender',
-      },
-      {
-        value: percent(dismissed),
-        label: 'Closed it',
-        percent: (dismissed ?? 0) * 100,
-        tone: 'accent',
-      },
-      {
-        value: percent(stats?.conversionRate ?? null),
-        label: goal,
-        percent: (stats?.conversionRate ?? 0) * 100,
-        tone: 'good',
-      },
-    ],
-    foot: {
-      icon: 'user',
-      text:
-        seen > 0
-          ? `${(stats?.people ?? 0).toLocaleString('en')} ${stats?.people === 1 ? 'person' : 'people'} saw it`
-          : 'Nobody has seen it yet',
-      link: { href: results, label: 'See results' },
-    },
-  });
 }

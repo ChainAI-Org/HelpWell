@@ -49,7 +49,9 @@ export function formSummaries(
   return {
     audience: said.audience,
     trigger: capitalise(trigger),
-    frequency: pops ? said.frequency : 'Wherever it is embedded, every visit, for its audience.',
+    frequency: pops
+      ? `${said.frequency}${said.dates ? ` ${said.dates}` : ''}`
+      : 'Wherever it is embedded, every visit, for its audience.',
     goal:
       definition.type === 'giveaway'
         ? 'A trusted entry. Referrals and bonus actions add entries, not sign-ups.'

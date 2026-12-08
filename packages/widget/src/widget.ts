@@ -6,7 +6,8 @@
  * `button { }` rule on the host page does not reshape support (WG-01).
  */
 
-import { Api, type WidgetConfig } from './api.js';
+import { TOUCH_INPUT_STYLES } from '@helpwell/ui';
+import { Api, ApiError, type WidgetConfig } from './api.js';
 import { type Announcer, mountAnnouncements } from './changelog-notify.js';
 import { renderPanel } from './components/shell.js';
 import type { ViewContext } from './context.js';
@@ -20,9 +21,11 @@ import { type Forms, type FormsListener, mountForms } from './forms/runtime.js';
 import { icons, widgetMark } from './icons.js';
 import { trustMediaOrigin } from './media.js';
 import { watchNavigation } from './navigation.js';
+import { type PageTracker, trackPages } from './pages.js';
 import { createPreview, type WidgetPreview } from './preview-states.js';
 import { mountProactive, type Proactive } from './proactive.js';
 import { PROACTIVE_CSS } from './proactive-styles.js';
+import { mountRecording, type Recording } from './recording.js';
 import { safeAccent, safeHttpUrl } from './sanitize.js';
 import { launcherBadge, refreshUnread, type State, Store, shouldShow, type View } from './state.js';
 import { incidentLevel, loadStatus } from './status.js';
@@ -43,6 +46,18 @@ export interface WidgetOptions {
    * The loader sets it from `data-mode="forms"`.
    */
   mode?: 'full' | 'forms';
+  /**
+   * The dashboard's own preview page: shown there whatever the display rules
+   * say, since that page is never one of the customer's. The loader sets it
+   * from `data-preview="true"`.
+   */
+  preview?: boolean;
+  /**
+   * The host app's own version, e.g. `2.4.1` or a commit, so a recorded visit
+   * and its errors can be matched to the release. The loader sets it from
+   * `data-app-version`.
+   */
+  appVersion?: string;
   fetch?: typeof globalThis.fetch;
 }
 
@@ -77,6 +92,10 @@ export class Widget {
   /** Whether the display rules allow the widget on the current page. */
   #shown = false;
   #warned = false;
+  /** Reporting where the visitor is (pages.ts); off while a preview state shows. */
+  #pages: PageTracker | null = null;
+  /** Session recording, when the support extension records visits (recording.ts). */
+  #recording: Recording | null = null;
 
   constructor(options: WidgetOptions = {}) {
     this.#options = options;
@@ -106,9 +125,15 @@ export class Widget {
     if (this.#options.token) {
       try {
         const result = await this.api.identify(this.#options.token);
-        this.store.set({ identified: result.identified, firstName: firstNameOf(result) });
-      } catch {
-        // An invalid token means an anonymous visitor, not a failure.
+        this.store.set({
+          identified: result.identified,
+          firstName: firstNameOf(result),
+          greetingFields: fieldsOf(result),
+        });
+      } catch (error) {
+        // An invalid token means an anonymous visitor, not a failure. The page's developer
+        // still hears why, in the console only.
+        warnRejectedToken(error);
       }
     }
 
@@ -116,14 +141,31 @@ export class Widget {
 
     // Forms run wherever the page has one, whether or not the chat shows.
     this.#mountForms(config);
+    // Recording follows the visit, launcher or not (`data-launcher="false"`).
+    this.#mountRecording(config);
     if (this.#options.mode === 'forms') {
-      this.#teardown.push(watchNavigation(() => this.#forms?.refresh()));
+      this.#teardown.push(
+        watchNavigation(() => {
+          this.#forms?.refresh();
+          this.#recording?.page();
+        }),
+      );
       return;
     }
 
     this.#build(config);
     this.#subscribe();
     this.#syncVisibility();
+
+    // Where they are, for the team serving them (pages.ts). A preview is nobody's visit.
+    if (!this.#options.preview) {
+      const pages = trackPages({ api: this.api, store: this.store });
+      this.#pages = pages;
+      this.#teardown.push(() => {
+        pages.destroy();
+        this.#pages = null;
+      });
+    }
 
     // A single-page app changes route without a reload. The display rules and
     // the engagements are per page, so they follow it (WG-09).
@@ -133,6 +175,7 @@ export class Widget {
         this.#engagements?.refresh();
         this.#proactive?.refresh();
         this.#forms?.refresh();
+        this.#recording?.page();
       }),
     );
 
@@ -161,16 +204,31 @@ export class Widget {
       api: this.api,
       apiUrl: this.#options.apiUrl ?? '/api/helpwell',
       config,
-      openChat: formsOnly
-        ? undefined
-        : () => this.open({ name: 'chat', conversationId: this.store.state.conversationId }),
+      openChat: formsOnly ? undefined : () => this.openChat(),
     });
     this.#forms = forms;
     // The Home tab's `form` block draws with this runtime (forms/home.ts).
     useFormsForHome(forms);
   }
 
+  /** Only with a support extension that records visits, and never in a preview. */
+  #mountRecording(config: WidgetConfig): void {
+    if (!config.support?.recording || this.#options.preview || this.#recording) return;
+    const recording = mountRecording({
+      api: this.api,
+      apiUrl: this.#options.apiUrl ?? '/api/helpwell',
+      store: this.store,
+      appVersion: this.#options.appVersion,
+    });
+    this.#recording = recording;
+    this.#teardown.push(() => {
+      recording.destroy();
+      this.#recording = null;
+    });
+  }
+
   #visibleHere(config: WidgetConfig): boolean {
+    if (this.#options.preview) return true;
     return shouldShow(config.widget.displayRules, {
       path: location.pathname,
       identified: this.store.state.identified,
@@ -229,8 +287,8 @@ export class Widget {
     const appearance = config.widget.appearance;
     const theme = this.#options.theme ?? appearance.theme;
     const left = config.widget.position === 'bottom-left';
-    // Draggable starts in the bottom-right corner, then goes where the visitor puts it.
-    const draggable = config.widget.position === 'draggable';
+    // Movable unless turned off: it starts in its corner, then goes where the visitor puts it.
+    const draggable = config.widget.position === 'draggable' || config.widget.movable !== false;
 
     host.dataset.position = left ? 'bottom-left' : 'bottom-right';
     if (theme === 'light' || theme === 'dark') host.dataset.hwTheme = theme;
@@ -253,7 +311,9 @@ export class Widget {
         font: appearance.font,
         radius: appearance.radius,
         bubbleStyle: appearance.bubbleStyle,
-      }) + (config.support?.proactive ? PROACTIVE_CSS : '');
+      }) +
+      (config.support?.proactive ? PROACTIVE_CSS : '') +
+      TOUCH_INPUT_STYLES;
     root.appendChild(style);
 
     const panel = h('div', {
@@ -272,7 +332,12 @@ export class Widget {
       this.#drag = makeDraggable({
         host,
         launcher,
-        start: { h: 'right', x: offsetPx(offset?.x), v: 'bottom', y: offsetPx(offset?.y) },
+        start: {
+          h: left ? 'left' : 'right',
+          x: offsetPx(offset?.x),
+          v: 'bottom',
+          y: offsetPx(offset?.y),
+        },
       });
       this.#teardown.push(() => {
         this.#drag?.destroy();
@@ -349,6 +414,12 @@ export class Widget {
     let lastOpen = false;
     /** Who Home last greeted, so signing in or out while it shows re-greets. */
     let lastFirstName: string | null = null;
+    let lastFields: Record<string, string> | null = null;
+    /** Which Home screen a preview asked for, so switching versions redraws Home. */
+    let lastHomeVersion: string | null = null;
+    let lastSamples = false;
+    /** The team closing the conversation while Home shows takes it off Home. */
+    let lastClosed = false;
 
     this.#teardown.push(
       this.store.subscribe((state) => {
@@ -364,10 +435,20 @@ export class Widget {
 
           // Re-render only when the view actually changed: chat manages its own
           // thread and must not be rebuilt under the person typing in it.
-          const regreet = state.view.name === 'home' && state.firstName !== lastFirstName;
+          const regreet =
+            state.view.name === 'home' &&
+            (state.firstName !== lastFirstName ||
+              state.greetingFields !== lastFields ||
+              state.homeVersion !== lastHomeVersion ||
+              state.samples !== lastSamples ||
+              state.conversationClosed !== lastClosed);
           if (state.open && (!sameView(state.view, lastView) || regreet)) {
             lastView = state.view;
             lastFirstName = state.firstName;
+            lastFields = state.greetingFields;
+            lastHomeVersion = state.homeVersion;
+            lastSamples = state.samples;
+            lastClosed = state.conversationClosed;
             this.#renderView();
           }
 
@@ -465,11 +546,36 @@ export class Widget {
 
   open(view?: View): void {
     if (!this.#shown) return;
+    // Left on a conversation the team has since closed: back to Home, which
+    // offers a new question rather than the old thread.
+    const current = this.store.state.view;
+    if (
+      !view &&
+      current.name === 'chat' &&
+      current.conversationId &&
+      this.store.state.conversationClosed
+    )
+      view = { name: 'home' };
     // The subscriber renders; setting state is the only thing open() does.
     this.store.set({ open: true, ...(view ? { view } : {}) });
     // Focus follows the panel in, and goes back to the launcher on close.
     this.#panel?.focus();
     void refreshUnread(this.api, this.store);
+  }
+
+  /**
+   * Open the chat: the conversation they have going, or a new one when the
+   * team closed theirs, so a new question goes to the agent first.
+   */
+  openChat(): void {
+    const { conversationId, conversationClosed } = this.store.state;
+    if (conversationId && conversationClosed) {
+      this.open();
+      if (this.store.state.open) this.go({ name: 'chat', conversationId: null });
+      return;
+    }
+    if (!conversationId && this.#proactive?.startFromWaiting()) return;
+    this.open({ name: 'chat', conversationId });
   }
 
   close(): void {
@@ -491,9 +597,12 @@ export class Widget {
     // "Ask something else" or "New conversation": the old thread is let go,
     // so the first message does not land in it.
     if (view.name === 'chat' && view.conversationId === null) {
+      // A teammate's message waiting by the launcher: the new chat answers it.
+      if (this.#proactive?.startFromWaiting()) return;
       this.store.set({
         view,
         conversationId: null,
+        conversationClosed: false,
         messages: [],
         sending: false,
         emailAsk: null,
@@ -519,8 +628,15 @@ export class Widget {
 
   /** Attach a signed identity after mount, e.g. once the user signs in. */
   async identify(token: string): Promise<void> {
-    const result = await this.api.identify(token);
-    this.store.set({ identified: result.identified, firstName: firstNameOf(result) });
+    const result = await this.api.identify(token).catch((error: unknown) => {
+      warnRejectedToken(error);
+      throw error;
+    });
+    this.store.set({
+      identified: result.identified,
+      firstName: firstNameOf(result),
+      greetingFields: fieldsOf(result),
+    });
     this.#syncVisibility();
     void refreshUnread(this.api, this.store);
     this.#announcer?.refresh();
@@ -537,10 +653,12 @@ export class Widget {
     } finally {
       this.store.set({
         conversationId: null,
+        conversationClosed: false,
         messages: [],
         sending: false,
         identified: false,
         firstName: null,
+        greetingFields: null,
         preChatDone: false,
         contact: { email: null, name: null },
         emailAsk: null,
@@ -589,10 +707,12 @@ export class Widget {
       root: () => this.#root,
       open: (view) => this.open(view),
       suspendLive: () => {
+        this.#pages?.pause(true);
         this.#unmountProactive();
         this.#engagements?.hide();
       },
       resumeLive: () => {
+        this.#pages?.pause(false);
         const config = this.store.state.config;
         if (config && this.#shown) this.#mountProactive(config);
       },
@@ -663,6 +783,18 @@ function firstNameOf(result: { identified: boolean; firstName?: unknown }): stri
   return name && name.length <= 40 ? name : null;
 }
 
+/** The greeting's other fields for a signed-in visitor: short plain strings by key. */
+function fieldsOf(result: {
+  identified: boolean;
+  fields?: unknown;
+}): Record<string, string> | null {
+  if (!result.identified || !result.fields || typeof result.fields !== 'object') return null;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(result.fields as Record<string, unknown>))
+    if (typeof value === 'string' && value.trim() && value.length <= 80) out[key] = value.trim();
+  return out;
+}
+
 function isConfig(value: unknown): value is WidgetConfig {
   if (!value || typeof value !== 'object') return false;
   const config = value as Record<string, unknown>;
@@ -679,4 +811,24 @@ function isConfig(value: unknown): value is WidgetConfig {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+/**
+ * Says in the console why HelpWell turned a signed identify token down (a stale secret, an
+ * expired token…), the same reason the install page shows. Nothing reaches the visitor.
+ */
+function warnRejectedToken(error: unknown): void {
+  if (!(error instanceof ApiError)) return;
+  const reason = typeof error.details.reason === 'string' ? error.details.reason : null;
+  if (!reason) return;
+  const hints: Record<string, string> = {
+    signature: 'its signature does not match the identity secret; sign it with the current secret',
+    expired: 'it has expired; sign a fresh token for each page load',
+    not_yet_valid: 'it is not valid yet; check the server clock',
+    algorithm: 'it is not signed with HS256',
+    no_subject: 'it has no sub claim',
+    malformed: 'it is not a signed token (pass the token, not the secret)',
+    no_secret: 'this help desk has no identity secret yet',
+  };
+  console.warn(`helpwell: the identify token was turned down: ${hints[reason] ?? reason}.`);
 }

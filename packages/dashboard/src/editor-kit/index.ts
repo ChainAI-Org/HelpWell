@@ -76,4 +76,11 @@ export { type PreviewPanelOptions, performanceCard, previewPanel, type Stat } fr
 export { editorKitScript } from './script.js';
 export { editorShell, editorTopbar, type TopbarOptions } from './shell.js';
 export { editorKitStyles } from './styles.js';
-export { type SummaryRowOptions, summaryColumn, summaryRow } from './summary.js';
+export {
+  type StepOptions,
+  type SummaryRowOptions,
+  stepRow,
+  stepsColumn,
+  summaryColumn,
+  summaryRow,
+} from './summary.js';

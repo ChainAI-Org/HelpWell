@@ -125,6 +125,19 @@ describe('the list and the gallery', () => {
     expect((await getForm(db, id))?.enabled).toBe(false);
     const list = await page('/forms');
     expect(list).toContain('Waitlist');
+    // A row opens its form; the rest of what it can do is in one menu, and the id and version
+    // stay in the form. Numbers sit under their headings, left aligned.
+    expect(list).toContain('aria-label="More actions for Waitlist"');
+    for (const item of ['Results', 'Submissions', 'Duplicate', 'Archive'])
+      expect(list).toMatch(
+        new RegExp(`class="db-more__item[^"]*"[^>]*>(<svg.*?</svg>)?<span>${item}</span>`),
+      );
+    expect(list).toContain(
+      'data-confirm="Archive Waitlist? It stops showing; its submissions stay."',
+    );
+    expect(list).not.toContain('class="db-rowactions"');
+    expect(list).not.toContain('waitlist · v1');
+    expect(list).not.toMatch(/<t[hd] class="db-right/);
     expect(
       (
         await post(`/forms/${id}`, [

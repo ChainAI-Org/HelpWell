@@ -10,7 +10,16 @@
  */
 
 import { wordmark } from '@helpwell/tokens';
-import { escapeHtml, html, icon, join, link, type RawHtml, raw } from '@helpwell/ui';
+import {
+  escapeHtml,
+  html,
+  icon,
+  join,
+  link,
+  type RawHtml,
+  raw,
+  TOUCH_INPUT_STYLES,
+} from '@helpwell/ui';
 import { clientScript } from './client/index.js';
 import type { ContentMode } from './content-mode.js';
 import { dashboardStyles } from './styles.js';
@@ -60,18 +69,47 @@ export interface DashboardContext {
    * bulk and site-level tools (redirects, import, roadmap). Unset: both.
    */
   access?: DashboardAccess;
+  /** The host's brand colours, offered first among the help center's colours. */
+  brandColors?: readonly string[];
+  /**
+   * Where the host shows a page itself, outside this dashboard, e.g. its own changelog screen.
+   * Links to these open in the host's whole window. Unset: the dashboard's own page.
+   */
+  pageLinks?: Partial<Record<NavKey | 'status', string>>;
+}
+
+/** A link to one of the dashboard's pages, or to the host's own screen for it. */
+export function pageLink(
+  context: Pick<DashboardContext, 'basePath' | 'pageLinks'>,
+  key: NavKey,
+): {
+  href: string;
+  top: boolean;
+} {
+  const own = context.pageLinks?.[key];
+  return own ? { href: own, top: true } : { href: `${context.basePath}/${key}`, top: false };
 }
 
 /** What one request may do in the dashboard. */
 export interface DashboardAccess {
   content: boolean;
   configure: boolean;
+  /**
+   * Settings this request may not change, by path (`helpCenter.poweredBy`),
+   * each with the few words shown beside its control, e.g. a plan's name.
+   */
+  locked?: Partial<Record<string, string>>;
+}
+
+/** Why `path` is locked for this request, or null. */
+export function locked(context: Pick<DashboardContext, 'access'>, path: string): string | null {
+  return context.access?.locked?.[path] ?? null;
 }
 
 /** Whether the person may `what`; true for a host that does not limit it. */
 export function can(
   context: Pick<DashboardContext, 'access'>,
-  what: keyof DashboardAccess,
+  what: 'content' | 'configure',
 ): boolean {
   return context.access ? context.access[what] : true;
 }
@@ -182,7 +220,7 @@ export function renderDashboard(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${escapeHtml(header.title)} · ${escapeHtml(context.productName)}</title>
-<style>${dashboardStyles(context.accent, `${context.basePath}/_fonts`)}</style>
+<style>${dashboardStyles(context.accent, `${context.basePath}/_fonts`)}${TOUCH_INPUT_STYLES}</style>
 </head>
 ${
   // Embedded: no rail and no shell, because the host's own navigation wraps it.
@@ -238,7 +276,7 @@ export function renderBare(title: string, body: RawHtml, basePath?: string): str
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${escapeHtml(title)} · HelpWell</title>
-<style>${dashboardStyles(undefined, basePath === undefined ? null : `${basePath}/_fonts`)}</style>
+<style>${dashboardStyles(undefined, basePath === undefined ? null : `${basePath}/_fonts`)}${TOUCH_INPUT_STYLES}</style>
 </head>
 <body>
 <main id="main" class="db-page">

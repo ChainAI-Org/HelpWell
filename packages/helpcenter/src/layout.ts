@@ -12,8 +12,22 @@
  */
 
 import { widgetMark, wordmark } from '@helpwell/tokens';
-import { escapeHtml, html, icon, join, link, type RawHtml, raw, safeHref } from '@helpwell/ui';
+import {
+  escapeHtml,
+  html,
+  icon,
+  join,
+  link,
+  type RawHtml,
+  raw,
+  safeHref,
+  TOUCH_INPUT_STYLES,
+} from '@helpwell/ui';
+import { drawnLayout } from './layout-ids.js';
+import { layoutStyles } from './layout-styles.js';
 import { helpCenterStyles } from './styles.js';
+import { themeStyles } from './theme-styles.js';
+import { siteTheme, themeFontFamilies } from './themes.js';
 
 export type HeroStyle = 'glow' | 'flat' | 'brand';
 export type ThemeChoice = 'light' | 'dark' | 'system';
@@ -36,6 +50,8 @@ export interface SiteContext {
   /** The logo for the dark scheme; the light one is used in both when this is empty. */
   logoDarkUrl?: string | null;
   accent: string;
+  /** How much of the accent a theme carries (`helpCenter.theme.tone`). */
+  tone?: 'neutral' | 'tinted' | 'bold';
   font: string;
   radius: number;
   /** Link back to the product. */
@@ -77,6 +93,11 @@ export interface SiteContext {
    * is not on the page, since a button to open nothing would be a lie.
    */
   agent?: { name: string; avatarUrl: string | null } | null;
+  /**
+   * The arrangement of the pages (`helpCenter.layout`): `classic`, the
+   * original look and the default, or one of the layouts in pages/layouts.ts.
+   */
+  layout?: string;
   /** The changelog as one entry per version (the default) or under month headings. */
   changelogGroupBy?: 'version' | 'date';
   /** Where the self-hosted fonts are served, e.g. "/help/_fonts". Absent: system fonts only. */
@@ -87,6 +108,14 @@ export interface SiteContext {
    * set, and when a support extension handles human replies.
    */
   supportEmail?: string | null;
+  /**
+   * The theme (`helpCenter.design`): a named design drawn over the layout,
+   * one of HELP_CENTER_THEMES. Null or absent: the pages as the layout draws them.
+   * Put the site through `applyTheme` first, so its fonts and hero are the theme's.
+   */
+  design?: string | null;
+  /** The newest changelog version, for the themes that show it in the header. */
+  latestRelease?: { version: string } | null;
 }
 
 export interface PageMeta {
@@ -124,12 +153,20 @@ export function renderPage(site: SiteContext, meta: PageMeta, body: RawHtml, nav
   const url = base ? `${base}${meta.path}` : '';
   const fullTitle =
     meta.path === '/' ? `${site.productName} help center` : `${meta.title} · ${site.productName}`;
+  const design = siteTheme(site);
+  // A dark-first theme starts dark when the help center follows the system;
+  // the reader can still switch, and their choice is remembered.
   const theme =
-    site.defaultTheme === 'light' || site.defaultTheme === 'dark' ? site.defaultTheme : null;
+    site.defaultTheme === 'light' || site.defaultTheme === 'dark'
+      ? site.defaultTheme
+      : design?.scheme === 'dark'
+        ? 'dark'
+        : null;
   const favicon = site.faviconUrl ? safeHref(site.faviconUrl) : '';
+  const layout = drawnLayout(site);
 
   return `<!doctype html>
-<html lang="${langTag(site.locale)}"${theme ? ` data-hw-theme="${theme}"` : ''}>
+<html lang="${langTag(site.locale)}"${theme ? ` data-hw-theme="${theme}"` : ''}${design ? ` data-hc-design="${design.id}"` : ''}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -152,10 +189,11 @@ ${themeBootScript()}
     background: site.background,
     radius: site.radius,
     fontsPath: site.fontsPath ?? null,
-  })}</style>
+    ...(design ? { fontFamilies: themeFontFamilies(design) } : {}),
+  })}${layout ? layoutStyles(layout) : ''}${design ? themeStyles(design, { accent: site.accent, tone: site.tone ?? 'neutral' }) : ''}${TOUCH_INPUT_STYLES}</style>
 ${meta.structuredData ? `<script type="application/ld+json">${jsonLd(meta.structuredData)}</script>` : ''}
 </head>
-<body>
+<body${layout ? ` class="hc-l-${layout}"` : ''}>
 <a class="hc-skip" href="#main">Skip to content</a>
 ${header(site, nav).value}
 <main id="main">
@@ -229,9 +267,32 @@ function header(site: SiteContext, nav?: NavKey): RawHtml {
       : html`<img src="${raw(safeHref(site.logoUrl))}" alt="${site.productName}">`
     : html`<span>${site.productName}</span>`;
 
+  // The docs and developer layouts name what the site is and keep search in
+  // the header, since their pages have no hero to hold it.
+  const layout = drawnLayout(site);
+  const docsLike = layout === 'docs' || layout === 'api';
+  const label = docsLike
+    ? html`<span class="hc-header__label">${layout === 'api' ? 'API' : 'Docs'}</span>`
+    : null;
+  const search =
+    docsLike && site.search
+      ? html`<form class="hc-search hc-header-search" action="${siteLink(site, '/search')}" method="get" role="search">${raw(
+          icon('search'),
+        )}<input type="search" name="q" placeholder="Search" aria-label="Search the help center" autocomplete="off"></form>`
+      : null;
+
+  // A docs portal names the version its pages describe, linked to its notes.
+  const release = site.latestRelease;
+  const version =
+    siteTheme(site)?.versionChip && release && site.changelogEnabled
+      ? html`<a class="hc-version" href="${siteLink(site, '/changelog')}">${
+          /^\d/.test(release.version) ? `v${release.version}` : release.version
+        } <small>latest</small></a>`
+      : null;
+
   return html`<header class="hc-header">
   <div class="hc-header__inner">
-    <a class="hc-brand" href="${siteLink(site)}">${brand}</a>
+    <a class="hc-brand" href="${siteLink(site)}">${brand}</a>${version}${label}${search}
     <nav class="hc-nav">${join(links)}</nav>
     <button type="button" class="hc-theme" data-hc-theme hidden aria-label="Switch to dark mode">
       <span class="hc-theme__dark">${raw(icon('moon', 17))}</span><span class="hc-theme__light">${raw(icon('sun', 17))}</span>

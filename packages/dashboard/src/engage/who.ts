@@ -1,8 +1,7 @@
 /**
- * "Who sees it, and when": the audience, the trigger, the frequency and the
- * goal, each a one-line summary that opens its controls in place, one at a
- * time. Anything left closed keeps its setting, because a closed section's
- * controls are still in the form.
+ * Steps two to five of the editor: who sees it, when it shows, how often,
+ * and its goal. Each reads as one sentence until it is opened, and a closed
+ * step keeps its settings, because its controls are still in the form.
  *
  * Controls are drawn as the design draws conditions: sentences of pills
  * ("when [Scroll depth] reaches [60] %"), and settings as rows with a small
@@ -27,8 +26,6 @@ import {
   kitIcon,
   pill,
   pillInput,
-  summaryColumn,
-  summaryRow,
 } from '../editor-kit/index.js';
 import type { DashboardContext } from '../layout.js';
 import { setupPromptPanel } from '../setup-prompt.js';
@@ -71,7 +68,6 @@ export interface WhoOptions {
   e: Engagement;
   fields: Fields;
   said: Summaries;
-  open: Set<string>;
   segments: readonly SegmentSummary[];
   contactFields: readonly ContactField[];
   events: readonly string[];
@@ -81,73 +77,57 @@ export interface WhoOptions {
   isNew: boolean;
 }
 
-export function whoColumn(o: WhoOptions): RawHtml {
+/** One of the editor's steps, before it is numbered and drawn (`stepRow`). */
+export interface RuleStep {
+  key: 'audience' | 'when' | 'frequency' | 'goal';
+  title: string;
+  /** Muted words beside the title while it is open. */
+  note: string | null;
+  summary: string;
+  body: RawHtml;
+}
+
+export function ruleSteps(o: WhoOptions): RuleStep[] {
   const { e } = o;
-  return summaryColumn({
-    title: 'Who sees it, and when',
-    hint: 'Open one to change it',
-    rows: [
-      summaryRow({
-        key: 'audience',
-        idPrefix: 'en-rule-',
-        group: 'en-rules',
-        icon: 'users',
-        tone: 'mint',
-        title: 'Audience',
-        meta:
-          o.audienceCount === null
-            ? e.targeting.audience === 'all'
-              ? 'every visitor'
-              : null
-            : `${o.audienceCount.toLocaleString('en')} match now`,
-        summary: o.said.audience,
-        open: o.open.has('audience'),
-        body: audience(o),
-      }),
-      summaryRow({
-        key: 'trigger',
-        idPrefix: 'en-rule-',
-        group: 'en-rules',
-        icon: 'zap',
-        tone: 'butter',
-        title: 'Trigger',
-        meta: e.triggers.some((t) => t.type === 'event' || t.type === 'manual')
-          ? 'needs a line of code'
-          : e.triggers.length > 1
-            ? `whichever of ${e.triggers.length} comes first`
-            : 'no code needed',
-        summary: capitalise(o.said.trigger),
-        open: o.open.has('trigger'),
-        body: trigger(o),
-      }),
-      summaryRow({
-        key: 'frequency',
-        idPrefix: 'en-rule-',
-        group: 'en-rules',
-        icon: 'calendar',
-        tone: 'blue',
-        title: 'Frequency',
-        openTitle: 'Frequency and timing',
-        meta: capText(o.limits),
-        summary: o.said.frequency,
-        open: o.open.has('frequency'),
-        body: frequency(o),
-      }),
-      summaryRow({
-        key: 'goal',
-        idPrefix: 'en-rule-',
-        group: 'en-rules',
-        icon: 'target',
-        tone: 'mint',
-        title: 'Goal',
-        meta: o.conversionRate != null ? `${percent(o.conversionRate, 1)} reached` : null,
-        summary: o.said.goal,
-        open: false,
-        body: goal(o),
-      }),
-    ],
-    foot: 'Anything left closed keeps its setting. Audience conditions use the same fields as segments on the Contacts page.',
-  });
+  return [
+    {
+      key: 'audience',
+      title: 'Who sees it',
+      note:
+        o.audienceCount === null
+          ? e.targeting.audience === 'all'
+            ? 'every visitor'
+            : null
+          : `${o.audienceCount.toLocaleString('en')} match now`,
+      summary: o.said.audience,
+      body: audience(o),
+    },
+    {
+      key: 'when',
+      title: 'When it shows',
+      note: e.triggers.some((t) => t.type === 'event' || t.type === 'manual')
+        ? 'needs a line of code'
+        : e.triggers.length > 1
+          ? `whichever of ${e.triggers.length} comes first`
+          : 'no code needed',
+      summary: o.said.when,
+      body: html`${trigger(o)}${dates(o)}`,
+    },
+    {
+      key: 'frequency',
+      title: 'How often',
+      note: capText(o.limits),
+      summary: o.said.frequency,
+      body: frequency(o),
+    },
+    {
+      key: 'goal',
+      title: 'Goal',
+      note: o.conversionRate != null ? `${percent(o.conversionRate, 1)} reached` : null,
+      summary: o.said.goal,
+      body: goal(o),
+    },
+  ];
 }
 
 export function capText(limits: EngageLimits): string {
@@ -441,10 +421,24 @@ function frequency(o: WhoOptions): RawHtml {
         : `${capitalise(capText(limits))}, across messages`,
     sub: html`${raw(kitIcon('lock', 10, 2.2))}Every engagement · <a href="${context.basePath}/engage">set on the Engage page</a>`,
   })}
+  ${row(fields, ['priority'], {
+    icon: 'arrow-up',
+    title: 'Priority',
+    sub: 'When several qualify at the same moment, the higher number shows first',
+    control: numberInput(fields, 'priority', e.priority, { min: 0, max: 100, label: 'Priority' }),
+  })}
+</div>
+<p class="ek-field__hint">Anyone who closed it or finished it is never shown it again.</p>`;
+}
+
+/** The dates it runs between: with when it shows, since both answer "when". */
+function dates(o: WhoOptions): RawHtml {
+  const { context, e, fields } = o;
+  return html`<div class="ek-rows eg-dates">
   ${row(fields, ['schedule.start'], {
     icon: 'calendar',
     title: 'Starts',
-    sub: 'Empty: from now',
+    sub: 'Empty: as soon as it is live',
     control: dateBox(
       fields,
       'schedule.start',
@@ -455,17 +449,11 @@ function frequency(o: WhoOptions): RawHtml {
   ${row(fields, ['schedule.end'], {
     icon: 'calendar',
     title: 'Stops',
-    sub: 'Empty: until paused',
+    sub: 'Empty: until you pause it',
     control: dateBox(fields, 'schedule.end', isoToZoned(e.schedule.end, context.timeZone), 'Stops'),
   })}
-  ${row(fields, ['priority'], {
-    icon: 'arrow-up',
-    title: 'Priority',
-    sub: 'Higher goes first when several qualify at once',
-    control: numberInput(fields, 'priority', e.priority, { min: 0, max: 100, label: 'Priority' }),
-  })}
 </div>
-<p class="ek-field__hint">Dates are in ${context.timeZone || 'UTC'}, the time zone in Settings. Anyone who closed it or finished it is never shown it again.</p>`;
+<p class="ek-field__hint">Dates are in ${context.timeZone || 'UTC'}, the time zone in Settings.</p>`;
 }
 
 function dateBox(fields: Fields, path: string, value: string, label: string): RawHtml {
@@ -475,18 +463,14 @@ function dateBox(fields: Fields, path: string, value: string, label: string): Ra
 /* ------------------------------------------------------------------ goal */
 
 function goal(o: WhoOptions): RawHtml {
-  const { context, e, isNew } = o;
+  const { e, isNew } = o;
   const what =
     e.kind === 'tour' || e.kind === 'survey'
       ? 'Finishing it is what counts as reaching the goal.'
       : e.kind === 'hotspot'
         ? 'Opening the beacon, or clicking a button in it, is what counts as reaching the goal.'
         : 'Clicking its button is what counts as reaching the goal. Next and Close do not count.';
-  return html`<p class="ek-field__hint">${what} The conversion rate is that share of the times it was shown.</p>${
-    isNew
-      ? null
-      : html`<p><a class="ek-mini" href="${context.basePath}/engage/${encodeURIComponent(e.id)}/results">${raw(
-          kitIcon('activity', 12, 2),
-        )}<span>See the results</span></a></p>`
-  }`;
+  return html`<p class="ek-field__hint">${what} The conversion rate is that share of the times it was shown.${
+    isNew ? '' : ' The Results tab has the numbers.'
+  }</p>`;
 }
