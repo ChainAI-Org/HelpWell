@@ -143,13 +143,15 @@ interface NavItem {
   icon: string;
 }
 
-const GROUPS: { title: string; items: NavItem[] }[] = [
+/**
+ * The rail, in the order the main app uses: the everyday pages first, then the AI agent, outreach
+ * and what you publish about your product, with Get set up and Settings at the foot. Pages that
+ * belong to another one (Playbook and Evals in Agent training, Connections and Webhooks in
+ * Settings) are not listed: the rail lights up their parent while they are open.
+ */
+const GROUPS: { title: string; items: NavItem[]; foot?: boolean }[] = [
   {
-    title: 'Start',
-    items: [{ key: 'home', label: 'Get set up', href: '/home', icon: 'rocket' }],
-  },
-  {
-    title: 'Support',
+    title: '',
     items: [
       {
         key: 'conversations',
@@ -158,36 +160,86 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
         icon: 'conversations',
       },
       { key: 'contacts', label: 'Contacts', href: '/contacts', icon: 'contacts' },
+      { key: 'reports', label: 'Reports', href: '/reports', icon: 'reports' },
     ],
   },
   {
-    title: 'Content',
+    title: 'AI agent',
     items: [
       { key: 'knowledge', label: 'Knowledge base', href: '/knowledge', icon: 'knowledge' },
-      { key: 'gaps', label: 'Gaps', href: '/gaps', icon: 'gaps' },
-      { key: 'changelog', label: 'Changelog', href: '/changelog', icon: 'changelog' },
-      { key: 'roadmap', label: 'Roadmap', href: '/roadmap', icon: 'roadmap' },
+      { key: 'gaps', label: 'Agent training', href: '/gaps', icon: 'sparkle' },
+    ],
+  },
+  {
+    title: 'Outreach',
+    items: [
       { key: 'engage', label: 'Engage', href: '/engage', icon: 'engage' },
       { key: 'forms', label: 'Forms', href: '/forms', icon: 'inbox' },
     ],
   },
   {
-    title: 'Measure',
+    title: 'Your product',
     items: [
-      { key: 'reports', label: 'Reports', href: '/reports', icon: 'reports' },
-      { key: 'evals', label: 'Evals', href: '/evals', icon: 'evals' },
+      { key: 'changelog', label: 'Changelog', href: '/changelog', icon: 'changelog' },
+      { key: 'roadmap', label: 'Roadmap', href: '/roadmap', icon: 'roadmap' },
     ],
   },
   {
-    title: 'Configure',
+    title: '',
+    foot: true,
     items: [
+      { key: 'home', label: 'Get set up', href: '/home', icon: 'rocket' },
       { key: 'settings', label: 'Settings', href: '/settings', icon: 'settings' },
-      { key: 'playbook', label: 'Playbook', href: '/playbook', icon: 'agent' },
-      { key: 'connections', label: 'Connections', href: '/connections', icon: 'connections' },
-      { key: 'webhooks', label: 'Webhooks', href: '/webhooks', icon: 'zap' },
     ],
   },
 ];
+
+/** The rail entry that stands for a page it does not list. */
+const NAV_PARENT: Partial<Record<NavKey, NavKey>> = {
+  playbook: 'gaps',
+  evals: 'gaps',
+  connections: 'settings',
+  webhooks: 'settings',
+};
+
+/** Pages the rail does not list, still offered by the command palette under these names. */
+const UNLISTED: NavItem[] = [
+  { key: 'playbook', label: 'Playbook', href: '/playbook', icon: 'agent' },
+  { key: 'evals', label: 'Evals', href: '/evals', icon: 'evals' },
+  { key: 'connections', label: 'Connections', href: '/connections', icon: 'connections' },
+  { key: 'webhooks', label: 'Webhooks', href: '/webhooks', icon: 'zap' },
+];
+
+/**
+ * Pages that share one rail entry, drawn as tabs under the page header: Agent training is the
+ * questions the docs miss, the agent's context (the playbook) and testing it (evals); Settings
+ * holds the help desk's own settings, its connections and its webhooks.
+ */
+const SECTION_TABS: Partial<
+  Record<NavKey, { title: string; tabs: { key: NavKey; label: string; href: string }[] }>
+> = {
+  gaps: {
+    title: 'Agent training',
+    tabs: [
+      { key: 'gaps', label: 'Questions', href: '/gaps' },
+      { key: 'playbook', label: 'Context', href: '/playbook' },
+      { key: 'evals', label: 'Test', href: '/evals' },
+    ],
+  },
+  settings: {
+    title: 'Settings',
+    tabs: [
+      { key: 'settings', label: 'Your help desk', href: '/settings' },
+      { key: 'connections', label: 'Connections', href: '/connections' },
+      { key: 'webhooks', label: 'Webhooks', href: '/webhooks' },
+    ],
+  },
+};
+
+/** The rail entry lit for a page: itself, or the page it belongs to. */
+export function navParent(key: NavKey): NavKey {
+  return NAV_PARENT[key] ?? key;
+}
 
 export interface PageHeader {
   title: string;
@@ -232,7 +284,8 @@ ${
 ${rail(context, nav).value}`
 }
   <main id="main" class="db-main">
-    ${topHeader(context, header)}
+    ${topHeader(context, sectionHeader(context, nav, header))}
+    ${sectionTabs(context, nav)}
     <div class="db-page">
 ${body.value}
     </div>
@@ -241,6 +294,26 @@ ${context.embedded ? '' : '</div>'}
 ${islandScript(context)}
 </body>
 </html>`;
+}
+
+/** A page inside a section is titled by the section (Agent training), keeping its own subtitle. */
+function sectionHeader(context: DashboardContext, nav: NavKey, header: PageHeader): PageHeader {
+  const section = context.embedded ? undefined : SECTION_TABS[navParent(nav)];
+  return section && !header.lead ? { ...header, title: section.title } : header;
+}
+
+/** The section's tabs, the open page marked. A host that embeds the pages draws its own. */
+function sectionTabs(context: DashboardContext, nav: NavKey): string {
+  const section = context.embedded ? undefined : SECTION_TABS[navParent(nav)];
+  if (!section) return '';
+  const tabs = section.tabs.filter((tab) => pageAllowed(context, tab.key));
+  if (tabs.length < 2) return '';
+  return `<nav class="db-pagetabs" aria-label="${escapeHtml(section.title)}">${tabs
+    .map(
+      (tab) =>
+        `<a href="${escapeHtml(link(context.basePath, tab.href))}"${tab.key === nav ? ' aria-current="page"' : ''}>${escapeHtml(tab.label)}</a>`,
+    )
+    .join('')}</nav>`;
 }
 
 /** The page header: title, subtitle and actions. Without the title when the host draws it. */
@@ -292,43 +365,53 @@ function langTag(locale: string | undefined): string {
   return /^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/.test(tag) ? tag : 'en';
 }
 
-function rail(context: DashboardContext, current: NavKey): RawHtml {
+function rail(context: DashboardContext, page: NavKey): RawHtml {
   const hidden = new Set(context.hiddenNav ?? []);
+  const current = navParent(page);
   const groups = GROUPS.map((group) => ({
     ...group,
     items: group.items.filter(
       (item) => pageAllowed(context, item.key) && (!hidden.has(item.key) || item.key === current),
     ),
   })).filter((group) => group.items.length > 0);
+  const item = (entry: NavItem) => {
+    const count = context.badges[entry.key];
+    return html`
+      <a class="db-nav" href="${link(context.basePath, entry.href)}" ${
+        entry.key === current ? raw('aria-current="page"') : null
+      }>
+        ${raw(icon(entry.icon, 18))}
+        <span class="db-nav__label">${entry.label}</span>
+        ${count ? html`<span class="db-nav__count">${count}</span>` : null}
+      </a>`;
+  };
+  const body = groups.filter((group) => !group.foot);
+  const foot = groups.filter((group) => group.foot);
   return html`  <nav class="db-rail" aria-label="Dashboard">
     <div class="db-lockup">${raw(wordmark('currentColor', 'db-lockup'))}</div>
     ${join(
-      groups.map(
-        (group) => html`
-      <div class="db-navgroup">${group.title}</div>
-      ${join(
-        group.items.map((item) => {
-          const count = context.badges[item.key];
-          return html`
-      <a class="db-nav" href="${link(context.basePath, item.href)}" ${
-        item.key === current ? raw('aria-current="page"') : null
-      }>
-        ${raw(icon(item.icon, 17))}
-        <span class="db-nav__label">${item.label}</span>
-        ${count ? html`<span class="db-nav__count">${count}</span>` : null}
-      </a>`;
-        }),
-      )}`,
+      body.map(
+        (group) =>
+          html`${group.title ? html`<div class="db-navgroup">${group.title}</div>` : null}${join(group.items.map(item))}`,
       ),
     )}
-    ${
-      // A post, not a link, so another site cannot sign anyone out.
-      context.signOutAction
-        ? html`<form class="db-signout" method="post" action="${context.signOutAction}">
-      <button class="db-nav" type="submit">Sign out</button>
-    </form>`
-        : null
-    }
+    <div hidden>${join(
+      UNLISTED.filter((entry) => pageAllowed(context, entry.key)).map(
+        (entry) =>
+          html`<a class="db-nav" href="${link(context.basePath, entry.href)}" tabindex="-1"><span class="db-nav__label">${entry.label}</span></a>`,
+      ),
+    )}</div>
+    <div class="db-rail__foot">
+      ${join(foot.map((group) => join(group.items.map(item))))}
+      ${
+        // A post, not a link, so another site cannot sign anyone out.
+        context.signOutAction
+          ? html`<form class="db-signout" method="post" action="${context.signOutAction}">
+        <button class="db-nav" type="submit">${raw(icon('back', 18))}<span class="db-nav__label">Sign out</span></button>
+      </form>`
+          : null
+      }
+    </div>
   </nav>`;
 }
 

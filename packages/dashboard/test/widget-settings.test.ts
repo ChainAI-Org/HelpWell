@@ -71,7 +71,7 @@ describe('the widget tab', () => {
   it('reads as a path: the last stage goes on to installing the widget', async () => {
     const page = await widgetTab();
     expect(page).toContain(
-      `href="${BASE}/home#step-widget" data-stage-finish><span>Next: Install</span>`,
+      `href="${BASE}/home?step=widget#step-widget" data-stage-finish><span>Next: Install</span>`,
     );
     expect(page).not.toContain('That is everything');
     // The script ticks off the steps before the open one.

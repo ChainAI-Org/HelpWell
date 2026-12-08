@@ -55,6 +55,8 @@ export interface HomeView {
   /** The origin the dashboard was reached on, for absolute URLs in the prompts. */
   origin: string | null;
   framework: WidgetFramework;
+  /** A step to open whatever its state, e.g. the widget step after picking a framework. */
+  reopen?: StepKey;
 }
 
 export function homePage(context: DashboardContext, settings: Settings, view: HomeView): RawHtml {
@@ -62,6 +64,11 @@ export function homePage(context: DashboardContext, settings: Settings, view: Ho
   const done = required.filter((step) => step.status === 'done').length;
   const complete = checklistComplete(view.steps);
   const base = `${context.basePath}/home`;
+  // The step open on arrival: the one a framework link came back to, else the next to do.
+  const openKey =
+    view.reopen ??
+    view.steps.find((step) => !step.optional && step.status !== 'done')?.key ??
+    view.steps.find((step) => step.status !== 'done')?.key;
 
   return html`
 ${
@@ -80,47 +87,81 @@ ${
       : null
 }
 
-<section class="db-card db-setup__progress">
-  <div class="db-setup__count">
-    <strong class="db-nums">${String(done)} of ${String(required.length)}</strong>
-    <span class="db-muted">required steps done</span>
-  </div>
-  <progress max="${String(required.length)}" value="${String(done)}" aria-label="Setup progress"></progress>
-  <p class="db-card__hint" style="margin:10px 0 0">Each step checks itself: do it, then reload this page. Every step also has instructions to hand to an AI assistant. They contain no keys or passwords.</p>
-</section>
+${setupHero(context, view.steps, done, required.length)}
 
 <ol class="db-setup">
-  ${join(view.steps.map((step, index) => stepBlock(context, settings, view, step, index + 1)))}
+  ${join(view.steps.map((step, index) => stepBlock(context, settings, view, step, index + 1, step.key === openKey)))}
 </ol>`;
 }
 
+/**
+ * The page's lead: a ring that fills as the required steps get done, and the next one by name.
+ * Drawn as an SVG so it needs no script.
+ */
+function setupHero(
+  context: DashboardContext,
+  steps: ChecklistStep[],
+  done: number,
+  total: number,
+): RawHtml {
+  const next = steps.find((step) => !step.optional && step.status !== 'done');
+  const left = total - done;
+  const r = 24;
+  const length = 2 * Math.PI * r;
+  const filled = total ? (done / total) * length : 0;
+  const line = next
+    ? `Next: ${next.title.charAt(0).toLowerCase()}${next.title.slice(1)}. ${left === 1 ? '1 step left' : `${left} steps left`}.`
+    : 'Every required step is done. The optional ones are there whenever you want them.';
+  return html`<section class="db-setup__hero">
+  <svg class="db-setup__ring" viewBox="0 0 60 60" role="img" aria-label="${String(done)} of ${String(total)} required steps done">
+    <circle cx="30" cy="30" r="${String(r)}" class="db-setup__track"/>
+    <circle cx="30" cy="30" r="${String(r)}" class="db-setup__fill" stroke-dasharray="${filled.toFixed(2)} ${length.toFixed(2)}"/>
+    <text x="30" y="30" class="db-setup__ringnum"><tspan>${String(done)}</tspan><tspan class="db-setup__ringof" dx="1">/${String(total)}</tspan></text>
+  </svg>
+  <div>
+    <h2 class="db-setup__title">Set up ${context.productName || 'HelpWell'}</h2>
+    <p class="db-setup__next">${line}</p>
+    <p class="db-setup__hint">Each step checks itself once it is done. Every one also has instructions to hand to an AI assistant, with no keys or passwords in them.</p>
+  </div>
+</section>`;
+}
+
+/**
+ * One step, folded to a line once it is done. The step to do next is open, so the page always
+ * shows exactly one thing to do; any other opens with a click.
+ */
 function stepBlock(
   context: DashboardContext,
   settings: Settings,
   view: HomeView,
   step: ChecklistStep,
   number: number,
+  open: boolean,
 ): RawHtml {
-  const status =
+  const state =
     step.status === 'done'
-      ? pill('good', html`${raw(icon('check', 12))} Done`)
+      ? html`<span class="db-step__state">Done</span>`
       : step.status === 'partial'
         ? pill('warn', 'Nearly')
         : step.optional
           ? pill('neutral', 'Optional')
-          : pill('info', 'To do');
+          : null;
   return html`<li class="db-step" data-step="${step.key}" data-status="${step.status}">
-  <div class="db-step__head">
-    <span class="db-step__number db-nums" aria-hidden="true">${step.status === 'done' ? raw(icon('check', 14)) : String(number)}</span>
-    <div class="db-step__text">
-      <h2 class="db-step__title">${step.title}</h2>
-      <p class="db-step__detail">${step.detail}</p>
+  <details class="db-step__fold"${open ? raw(' open') : null}>
+    <summary class="db-step__head">
+      <span class="db-step__number db-nums" aria-hidden="true">${step.status === 'done' ? raw(icon('check', 14)) : String(number)}</span>
+      <span class="db-step__text">
+        <h2 class="db-step__title">${step.title}</h2>
+        <span class="db-step__detail">${step.detail}</span>
+      </span>
+      ${state}
+      <span class="db-step__chevron" aria-hidden="true">${raw(icon('chevron', 16))}</span>
+    </summary>
+    <div class="db-step__inner">
+      ${stepBody(context, settings, view, step)}
+      ${OPTIONAL_STEPS.includes(step.key) ? markForm(context, step) : null}
     </div>
-    ${status}
-  </div>
-  ${step.status === 'done' && !step.optional ? null : stepBody(context, settings, view, step)}
-  ${step.status === 'done' && !step.optional ? html`<details class="db-step__again"><summary>Instructions</summary>${stepBody(context, settings, view, step)}</details>` : null}
-  ${OPTIONAL_STEPS.includes(step.key) ? markForm(context, step) : null}
+  </details>
 </li>`;
 }
 
@@ -277,6 +318,10 @@ export async function homeScreen(
 ): Promise<Response> {
   const known = await facts(config, settings);
   const requested = url.searchParams.get('framework');
+  const asked = url.searchParams.get('step');
+  const steps = checklistSteps(known);
+  // Picking a framework, or arriving from the widget settings, comes back to the widget step.
+  const reopen = requested ? 'widget' : steps.find((step) => step.key === asked)?.key;
   return htmlPage(
     context,
     'home',
@@ -285,10 +330,11 @@ export async function homeScreen(
       subtitle: 'What HelpWell still needs, checked against your install.',
     },
     homePage(context, settings, {
-      steps: checklistSteps(known),
+      steps,
       facts: known,
       origin: url.origin === 'null' ? null : url.origin,
       framework: isWidgetFramework(requested) ? requested : 'html',
+      ...(reopen ? { reopen } : {}),
     }),
   );
 }

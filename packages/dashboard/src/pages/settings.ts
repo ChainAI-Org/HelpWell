@@ -255,6 +255,21 @@ function agentAvatarPreview(url: string | null): RawHtml {
   }</span>`;
 }
 
+/** A settings card folded to one line that says what is set, its hint the first thing inside. */
+function foldCard(
+  title: string,
+  hint: string,
+  summary: string,
+  ...body: (RawHtml | null)[]
+): RawHtml {
+  return advancedCard(title, summary, html`<p class="db-card__hint">${hint}</p>`, ...body);
+}
+
+/** "2 domains", "1 domain" or "no domains". */
+function count(n: number, one: string, many: string): string {
+  return n === 0 ? `no ${many}` : `${n} ${n === 1 ? one : many}`;
+}
+
 function agentTab(context: DashboardContext, settings: Settings, secrets: SecretStatus): RawHtml {
   const agent = settings.agent;
   const botActive =
@@ -290,14 +305,13 @@ ${card(
 )}
 
 ${card(
-  'Instructions and playbook',
+  'Context and house rules',
   byMode(
     context,
-    'The system prompt and your house rules, as Markdown files in your repo.',
-    'The system prompt and your house rules.',
+    'The system prompt and your house rules, as Markdown files in your repo. They live in Agent training, beside the questions it could not answer and its tests.',
+    'The system prompt and your house rules. They live in Agent training, beside the questions it could not answer and its tests.',
   ),
-  html`<p style="margin:0 0 12px">Edit them with a live preview on the Playbook page.</p>
-  ${button('Open the playbook', { href: `${context.basePath}/playbook`, glyph: 'article' })}`,
+  button('Open Context', { href: `${context.basePath}/playbook`, glyph: 'article' }),
 )}
 
 ${card(
@@ -323,9 +337,10 @@ ${card(
   modelPickerAssets(context),
 )}
 
-${card(
+${foldCard(
   'What the agent can do',
   "Six tools the agent can call while it writes an answer. All six only read or write HelpWell's own records, never your app. A tool switched off is hidden from the model, and refused if it calls it anyway.",
+  `${Object.values(agent.tools).filter(Boolean).length} of ${Object.keys(TOOL_COPY).length} tools on`,
   join(
     (Object.keys(TOOL_COPY) as (keyof typeof TOOL_COPY)[]).map((key) =>
       toggle(TOOL_COPY[key].title, TOOL_COPY[key].hint, agent.tools[key], `agent.tools.${key}`),
@@ -333,9 +348,10 @@ ${card(
   ),
 )}
 
-${card(
+${foldCard(
   'Spend caps',
   'A hard stop, not a warning. Past the daily cap the agent answers from search alone rather than running up a bill.',
+  `${agent.spend.dailyCapUsd ? `$${agent.spend.dailyCapUsd} a day` : 'No daily cap'} · ${agent.spend.messagesPerConversation} messages a conversation · ${agent.spend.messagesPerVisitorPerHour} a visitor per hour`,
   html`<div class="db-grid db-grid--2">
     ${field(
       'Daily cap',
@@ -376,9 +392,18 @@ ${card(
   </div>`,
 )}
 
-${card(
+${foldCard(
   'Abuse',
   'The widget is on a public page, so it needs a door policy. The honeypot and the origin check are always on.',
+  [
+    agent.abuse.signedInOnly ? 'Signed-in visitors only' : 'Anyone can chat',
+    agent.abuse.blockDisposableEmail ? 'disposable email blocked' : null,
+    agent.abuse.blockedDomains.length || agent.abuse.blockedIps.length
+      ? `${count(agent.abuse.blockedDomains.length, 'domain', 'domains')} and ${count(agent.abuse.blockedIps.length, 'address', 'addresses')} blocked`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(' · '),
   toggle(
     'Signed-in visitors only',
     'Anonymous visitors can read the help center but not chat.',
@@ -427,9 +452,10 @@ ${card(
   ),
 )}
 
-${card(
+${foldCard(
   'Bot check',
   "Cloudflare Turnstile, run by the widget before a conversation's first message. It needs a site key here and a secret key in the server's environment.",
+  agent.abuse.botCheck === 'off' ? 'Off' : 'Cloudflare Turnstile is on',
   html`<div class="db-grid db-grid--2">
     ${field(
       'Check visitors',

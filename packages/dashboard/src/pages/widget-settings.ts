@@ -166,7 +166,7 @@ export function widgetTab(
   // A host that embeds the page has its own Install step after these and leads on to it itself.
   const finish = context.embedded
     ? undefined
-    : { label: 'Install', href: `${context.basePath}/home#step-widget` };
+    : { label: 'Install', href: `${context.basePath}/home?step=widget#step-widget` };
   return html`${stagesMarkup('widget', 'Widget setup', WIDGET_STAGES, stages, accent, finish)}
 ${widgetChecks(context)}
 ${clientScript(context, 'widget-stages')}`;
