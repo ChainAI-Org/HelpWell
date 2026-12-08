@@ -35,6 +35,9 @@ export const idPrefix = {
   draw: 'gvd',
   pageView: 'pgv',
   visit: 'vst',
+  issue: 'iss',
+  issueEvent: 'ise',
+  issuePerson: 'isp',
 } as const;
 
 export type IdPrefix = (typeof idPrefix)[keyof typeof idPrefix];

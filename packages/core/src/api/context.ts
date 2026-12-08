@@ -136,6 +136,17 @@ export interface HelpWellConfig {
    */
   webhookFetch?: typeof fetch | false;
   /**
+   * What Issues talks to api.github.com with (issues/github.ts), with
+   * GITHUB_TOKEN from `env`. Defaults to the global fetch; tests pass a fake.
+   */
+  githubFetch?: typeof fetch;
+  /**
+   * `false` turns Issues off for this install: no issue routes answer, and
+   * `/config` tells the widget not to report the page's errors, whatever
+   * Settings say. For a host that tracks issues somewhere else.
+   */
+  issues?: false;
+  /**
    * The `Path` the visitor cookie is set with. Defaults to `/`. Installs that
    * share one hostname under different prefixes each set their own prefix,
    * covering both the API and the help centre, so one install's visitor

@@ -808,6 +808,100 @@ export const giveawayWinners = hw.table('giveaway_winners', {
   redrawnAt: timestamp('redrawn_at', { withTimezone: true }),
 });
 
+/* Issues (migrations/0019_issues.sql, repos/issues.ts). Queried with raw SQL; declared here so the
+   schema check covers them. */
+
+export const issueStatuses = hw.table('issue_statuses', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  color: text('color').notNull().default('purple'),
+  closed: boolean('closed').notNull().default(false),
+  position: integer('position').notNull().default(0),
+  roadmapStage: text('roadmap_stage'),
+  githubStatus: text('github_status'),
+});
+
+export const issuePeople = hw.table('issue_people', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  githubLogin: text('github_login'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const issueCounter = hw.table('issue_counter', {
+  id: text('id').primaryKey().default('issues'),
+  next: integer('next').notNull().default(1),
+});
+
+export const issues = hw.table('issues', {
+  id: text('id').primaryKey(),
+  number: integer('number').notNull(),
+  kind: text('kind').$type<'bug' | 'feature' | 'task'>().notNull().default('bug'),
+  origin: text('origin')
+    .$type<'captured' | 'reported' | 'manual' | 'github'>()
+    .notNull()
+    .default('manual'),
+  title: text('title').notNull(),
+  description: text('description'),
+  message: text('message'),
+  detail: jsonb('detail').$type<Record<string, unknown>>().notNull().default({}),
+  path: text('path'),
+  statusId: text('status_id').notNull(),
+  assigneeId: text('assignee_id'),
+  parentId: text('parent_id'),
+  dueOn: date('due_on'),
+  estimate: text('estimate'),
+  repository: text('repository'),
+  github: jsonb('github').$type<Record<string, unknown>>(),
+  roadmapItemId: text('roadmap_item_id'),
+  people: integer('people').notNull().default(0),
+  occurrences: integer('occurrences').notNull().default(0),
+  firstSeen: timestamp('first_seen', { withTimezone: true }).defaultNow().notNull(),
+  lastSeen: timestamp('last_seen', { withTimezone: true }).defaultNow().notNull(),
+  mergedInto: text('merged_into'),
+  regressedAt: timestamp('regressed_at', { withTimezone: true }),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const issueFingerprints = hw.table('issue_fingerprints', {
+  fingerprint: text('fingerprint').primaryKey(),
+  issueId: text('issue_id').notNull(),
+});
+
+export const issueEvents = hw.table('issue_events', {
+  id: text('id').primaryKey(),
+  issueId: text('issue_id').notNull(),
+  person: text('person').notNull(),
+  contactId: text('contact_id'),
+  path: text('path'),
+  message: text('message'),
+  detail: jsonb('detail').$type<Record<string, unknown>>().notNull().default({}),
+  at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const issueLinks = hw.table(
+  'issue_links',
+  {
+    issueId: text('issue_id').notNull(),
+    kind: text('kind').$type<'conversation'>().notNull().default('conversation'),
+    refId: text('ref_id').notNull(),
+    contactId: text('contact_id'),
+    at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.issueId, t.kind, t.refId] })],
+);
+
+export const issueReach = hw.table(
+  'issue_reach',
+  {
+    issueId: text('issue_id').notNull(),
+    person: text('person').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.issueId, t.person] })],
+);
+
 export type Contact = typeof contacts.$inferSelect;
 export type NewContact = typeof contacts.$inferInsert;
 export type Conversation = typeof conversations.$inferSelect;

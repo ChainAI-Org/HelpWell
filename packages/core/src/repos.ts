@@ -11,6 +11,10 @@ export * from './fields/index.js';
 // Forms: definitions, the submission pipeline, giveaways and analytics
 // (forms/index.ts), and storing them, versioned (repos/forms.ts).
 export * from './forms/index.js';
+// Issues: the tracker, captured errors and GitHub (repos/issues.ts, issues/).
+export * from './issues/github.js';
+export * from './issues/model.js';
+export * from './issues/sync.js';
 export {
   type ArticleComparison,
   type ArticleSource,
@@ -149,6 +153,7 @@ export {
   type WidgetSighting,
   widgetSighting,
 } from './repos/install-state.js';
+export * from './repos/issues.js';
 export {
   adoptPageViews,
   type CurrentPage,

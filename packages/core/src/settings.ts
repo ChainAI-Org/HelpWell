@@ -24,6 +24,8 @@ export {
   type HelpCenterSettings,
   type HomeBlock,
   type HomePageVersion,
+  type IssueProject,
+  type IssueSettings,
   mergeSettings,
   type PreChatSettings,
   parseSettings,

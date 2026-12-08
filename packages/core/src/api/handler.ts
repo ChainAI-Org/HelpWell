@@ -38,6 +38,7 @@ import {
 import { errorResponse, json, Router } from './router.js';
 import { adminRoutes } from './routes/admin.js';
 import { articleRoutes } from './routes/articles.js';
+import { issueRoutes } from './routes/issues.js';
 import { publicRoutes } from './routes/public.js';
 import {
   BASE_SECURITY_HEADERS,
@@ -61,6 +62,7 @@ export function createHelpWellHandler(input: HelpWellConfig): HelpWellHandler {
   const router = new Router<RequestContext>();
   publicRoutes(router);
   adminRoutes(router);
+  if (config.issues !== false) issueRoutes(router);
   articleRoutes(router, { basePath, media: config.media, content: config.content });
 
   // Resolved once: where `/screenshots/` and `/media/` are read from. A

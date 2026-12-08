@@ -923,6 +923,8 @@ export function publicRoutes(router: Router<RequestContext>): Router<RequestCont
         maxMessageLength: settings.agent.spend.maxMessageLength,
       },
       support: supportCapabilities(context.config.support),
+      // Whether the widget reports the page's JavaScript errors as issues (routes/issues.ts).
+      issues: { captureErrors: context.config.issues !== false && settings.issues.captureErrors },
       // Set only when a challenge can actually run: the site key, never the secret.
       botCheck: publicBotCheck(context),
       widget: absoluteWidgetSettings(settings.widget, base),

@@ -533,6 +533,44 @@ export const widgetSettings = z.object({
   status: widgetStatus.default({}),
 });
 
+/* ------------------------------------------------------------------- issues */
+
+/** A GitHub project issues are added to: its owner, number and GitHub's ids. */
+export const issueProject = z.object({
+  owner: z.string(),
+  ownerType: z.enum(['organization', 'user']).default('organization'),
+  number: z.number().int(),
+  id: z.string(),
+  title: z.string().default(''),
+  url: z.string().default(''),
+  statusFieldId: z.string().nullable().default(null),
+  options: z.array(z.object({ id: z.string(), name: z.string() })).default([]),
+});
+
+export const issueSettings = z.object({
+  /**
+   * The widget reports JavaScript errors on the pages it runs on, and errors
+   * that look the same become one issue. On unless turned off.
+   */
+  captureErrors: z.boolean().default(true),
+  /** What issue IDs start with: `ACME` in `ACME-12`. Letters and digits, starting with a letter. */
+  keyPrefix: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z][A-Z0-9]{0,9}$/, 'Use up to 10 letters and digits, starting with a letter.')
+    .default('ISS'),
+  /** The GitHub repository issues are sent to, `owner/name`. Empty: the changelog's repo. */
+  repository: z.string().trim().default(''),
+  /** Send each new issue to GitHub as it arrives (auto), or only when someone chooses (manual). */
+  githubMode: z.enum(['manual', 'auto']).default('manual'),
+  /** The GitHub project new GitHub issues go on, and whether they are added to it. */
+  project: issueProject.nullable().default(null),
+  addToProject: z.boolean().default(true),
+  /** A fixed error seen again reopens its issue. */
+  reopenOnReturn: z.boolean().default(true),
+});
+
 /* ---------------------------------------------------------------- changelog */
 
 export const roadmapSettings = z.object({
@@ -602,6 +640,7 @@ export const settingsSchema = z.object({
   agent: agentSettings.default({}),
   widget: widgetSettings.default({}),
   changelog: changelogSettings.default({}),
+  issues: issueSettings.default({}),
   engage: engageSettings.default({}),
   data: dataSettings.default({}),
   webhooks: z.array(webhookSettings).default([]),
@@ -612,6 +651,8 @@ export type AgentSettings = z.infer<typeof agentSettings>;
 export type WidgetSettings = z.infer<typeof widgetSettings>;
 export type HelpCenterSettings = z.infer<typeof helpCenterSettings>;
 export type ChangelogSettings = z.infer<typeof changelogSettings>;
+export type IssueSettings = z.infer<typeof issueSettings>;
+export type IssueProject = z.infer<typeof issueProject>;
 export type EngageSettings = z.infer<typeof engageSettings>;
 export type Engagement = z.infer<typeof engagement>;
 export type SpendCaps = z.infer<typeof spendCaps>;
