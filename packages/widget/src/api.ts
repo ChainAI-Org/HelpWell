@@ -244,6 +244,17 @@ export interface RoadmapCard {
 
 export type RoadmapBoard = Record<RoadmapCard['status'], RoadmapCard[]>;
 
+/** One JavaScript error the widget saw on the page (errors.ts). */
+export interface CapturedPageError {
+  kind: 'error' | 'rejection';
+  message: string;
+  stack: string | null;
+  source: string | null;
+  line: number | null;
+  column: number | null;
+  path: string;
+}
+
 export interface WidgetConfig {
   /**
    * Present only when a support extension is installed: people can answer,
@@ -261,6 +272,11 @@ export interface WidgetConfig {
     /** The extension may record visits: ask `GET /recording` (recording.ts). */
     recording?: boolean;
   };
+  /**
+   * Issues: whether the widget reports the page's JavaScript errors
+   * (errors.ts). Absent from an older server, which means no.
+   */
+  issues?: { captureErrors: boolean };
   /** Present only when the bot check is on and can run. */
   botCheck?: { provider: 'turnstile'; siteKey: string };
   product: {
@@ -622,6 +638,14 @@ export class Api {
       method: 'POST',
       json: input,
       ...init,
+    });
+
+  /** JavaScript errors on the page (errors.ts), grouped into issues by the server. */
+  errors = (errors: CapturedPageError[]) =>
+    this.request<{ kept: number }>('/errors', {
+      method: 'POST',
+      json: { errors },
+      keepalive: true,
     });
 
   track = (name: string, props?: Record<string, unknown>, url?: string) =>

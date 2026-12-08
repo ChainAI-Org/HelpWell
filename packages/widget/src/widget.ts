@@ -14,6 +14,7 @@ import type { ViewContext } from './context.js';
 import { h, svg } from './dom.js';
 import { type Draggable, makeDraggable } from './drag.js';
 import { type Engagements, mountEngagements } from './engage/index.js';
+import { captureErrors } from './errors.js';
 import { trapTab } from './focus.js';
 import { registerWidgetFonts } from './fonts.js';
 import { formsForHome, useFormsForHome } from './forms/home.js';
@@ -143,6 +144,17 @@ export class Widget {
     this.#mountForms(config);
     // Recording follows the visit, launcher or not (`data-launcher="false"`).
     this.#mountRecording(config);
+    // The page's JavaScript errors become issues (errors.ts). A preview is nobody's page.
+    if (config.issues?.captureErrors && !this.#options.preview) {
+      let widgetSrc: string | null = null;
+      try {
+        widgetSrc = new URL(this.#options.apiUrl ?? '/api/helpwell', location.href).href;
+      } catch {
+        widgetSrc = null;
+      }
+      const errors = captureErrors({ api: this.api, widgetSrc });
+      this.#teardown.push(() => errors.destroy());
+    }
     if (this.#options.mode === 'forms') {
       this.#teardown.push(
         watchNavigation(() => {
