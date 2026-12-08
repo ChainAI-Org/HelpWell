@@ -180,6 +180,8 @@ async function watchCsp(context: BrowserContext): Promise<void> {
   });
 }
 
+let contextCount = 0;
+
 /**
  * Refuse the internet, stand in for Turnstile, and watch for Content Security
  * Policy violations. Returns what was refused.
@@ -193,6 +195,19 @@ export async function keepOffline(context: BrowserContext): Promise<string[]> {
       refused.push(route.request().url());
       return route.abort('blockedbyclient');
     },
+  );
+  // Each browser context is its own visitor address. The playground's server
+  // passes on x-forwarded-for, and without this every test would share one
+  // address and trip the limit on new anonymous chats from one address
+  // (agent.ts, NEW_CHATS_PER_IP) part way through the suite. Set here rather
+  // than as an extra header so the page's own CORS requests are unchanged.
+  const address = `198.51.100.${(contextCount++ % 254) + 1}`;
+  await context.route(
+    (url) => LOCAL_HOSTS.has(url.hostname),
+    (route) =>
+      route.fallback({
+        headers: { ...route.request().headers(), 'x-forwarded-for': address },
+      }),
   );
   // Registered last, so it wins over the refusal above.
   await context.route('https://challenges.cloudflare.com/turnstile/v0/api.js*', (route) =>
