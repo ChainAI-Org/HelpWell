@@ -257,7 +257,11 @@ export interface RequestContext {
    * The agent for this request. `overrides` are a support extension's
    * (api/agent-overrides.ts): tools it switched off, instructions it adds.
    */
-  agent(additionalPlaybook?: string, overrides?: AgentOverrides | null): Agent;
+  /**
+   * The agent for this request. `additionalPlaybook` joins the cached part of the prompt, so it
+   * must be the same on every message; `situation` is per conversation and goes after it.
+   */
+  agent(additionalPlaybook?: string, overrides?: AgentOverrides | null, situation?: string): Agent;
   /**
    * The model port for a job, or null when this install has none: the
    * host's `modelFactory` when there is one, otherwise the install's own
@@ -361,7 +365,7 @@ export async function createContext(
       cookies.push(expiredCookie(request, config));
     },
 
-    agent(additionalPlaybook, overrides) {
+    agent(additionalPlaybook, overrides, situation) {
       if (!agentInstance) {
         // With a factory, a purpose it has no port for gets one that refuses
         // every call, so the agent answers from search as with no key.
@@ -376,7 +380,13 @@ export async function createContext(
           models: factory ? agentModels(modelFor) : undefined,
           instructions: withOverrideInstructions(config.instructions, overrides ?? null),
           playbook: [config.playbook, additionalPlaybook].filter(Boolean).join('\n\n'),
+          // How the team answered similar questions before, from a support
+          // extension that keeps resolved conversations (api/support-extension.ts).
+          pastAnswers: config.support?.pastAnswers
+            ? config.support.pastAnswers.bind(config.support)
+            : undefined,
           incident: config.incident ?? null,
+          situation: situation || undefined,
           now: config.now,
           webhooks: webhookOptionsFor(config),
         });

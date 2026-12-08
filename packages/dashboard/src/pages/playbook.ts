@@ -10,12 +10,23 @@
  *
  * The preview shows the file the way the agent reads it: `{{agent}}`,
  * `{{product}}` and `{{tone}}` filled in from Settings.
+ *
+ * The playbook has a library of house rules (core's PLAYBOOK_TEMPLATES):
+ * "Add" posts the form with the template's id, and the page comes back with
+ * that section added at the end, unsaved, to edit before saving.
  */
 
 import type { SetupPromptSpec } from '@helpwell/core';
-import { DEFAULT_INSTRUCTIONS, renderInstructions } from '@helpwell/core/agent';
+import {
+  addToPlaybook,
+  DEFAULT_INSTRUCTIONS,
+  PLAYBOOK_CATEGORIES,
+  PLAYBOOK_TEMPLATES,
+  playbookTemplate,
+  renderInstructions,
+} from '@helpwell/core/agent';
 import type { Settings } from '@helpwell/core/settings';
-import { html, type RawHtml, raw, renderMarkdown } from '@helpwell/ui';
+import { html, join, type RawHtml, raw, renderMarkdown } from '@helpwell/ui';
 import { clientScript } from '../client/index.js';
 import { button, card, notice, segment, textArea } from '../components.js';
 import { byMode, managedContent } from '../content-mode.js';
@@ -105,6 +116,8 @@ export function playbookPage(
     unsaved?: boolean;
     /** No write hook: the file to copy, with where it goes. */
     download?: string | null;
+    /** The library template just added to the draft. */
+    added?: string | null;
   },
 ): RawHtml {
   const meta = FILES[view.file];
@@ -135,6 +148,7 @@ ${
       )
     : null
 }
+${view.added ? notice('good', `Added ${view.added} at the end. Edit it, then save.`) : null}
 ${view.download !== undefined && view.download !== null ? downloadCard(context, meta.path, view.download) : null}
 ${
   !view.readable
@@ -171,11 +185,12 @@ ${
         html`<ol class="db-steps">
           <li>The instructions, with the name, product and tone filled in.</li>
           <li>The playbook, under "House rules".</li>
+          <li>How to format the reply. HelpWell adds this itself, so editing ${managed ? 'these' : 'these files'} can never break citations or the confidence score.</li>
           <li>Who the person is, from identify(), and the page they are on.</li>
           <li>The help articles search found, numbered so the answer can cite them.</li>
-          <li>How to format the reply. HelpWell adds this itself, so editing ${managed ? 'these' : 'these files'} can never break citations or the confidence score.</li>
         </ol>`,
       )}
+      ${view.file === 'playbook' ? libraryCard() : null}
       ${
         (view.writable && view.readable) || managed
           ? null
@@ -208,6 +223,40 @@ ${
 </form>
 ${previewStyles()}
 ${previewScript(context)}`;
+}
+
+/**
+ * The library of house rules, by category. Each "Add" is a submit button of
+ * the editor's form, so it works without JavaScript and keeps what is typed.
+ */
+function libraryCard(): RawHtml {
+  return html`<details class="db-card db-library">
+  <summary class="db-card__title">Add from library <small>${PLAYBOOK_TEMPLATES.length} rules</small></summary>
+  <p class="db-card__hint">Common house rules, ready to edit. Adding one puts it at the end of the playbook; nothing changes until you save.</p>
+  ${join(
+    PLAYBOOK_CATEGORIES.map((category) => {
+      const templates = PLAYBOOK_TEMPLATES.filter((t) => t.category === category);
+      return html`<h3 class="db-library__group">${category}</h3>
+  <ul class="db-library__list">${join(
+    templates.map(
+      (t) => html`<li><span><strong>${t.name}</strong><small>${t.summary}</small></span>
+      <button class="db-btn" type="submit" name="template" value="${t.id}" aria-label="Add ${t.name}"><span>Add</span></button></li>`,
+    ),
+  )}</ul>`;
+    }),
+  )}
+</details>
+<style>
+.db-library > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.db-library > summary::-webkit-details-marker { display: none; }
+.db-library > summary small { font-weight: 500; font-size: 12px; color: var(--hw-muted); }
+.db-library__group { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--hw-ink); }
+.db-library__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.db-library__list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 12px; background: var(--hw-inner); }
+.db-library__list span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.db-library__list strong { font-size: 13px; font-weight: 600; }
+.db-library__list small { font-size: 12px; line-height: 1.4; color: var(--hw-muted); }
+</style>`;
 }
 
 function downloadCard(context: DashboardContext, path: string, content: string): RawHtml {
@@ -364,6 +413,19 @@ export async function playbookPost(
     writable: canWrite(config, file),
   };
 
+  const added = file === 'playbook' ? playbookTemplate(String(form.get('template') ?? '')) : null;
+  if (added) {
+    return htmlPage(
+      context,
+      'playbook',
+      header(context),
+      playbookPage(context, settings, {
+        ...view,
+        content: addToPlaybook(content, added).slice(0, MAX_PLAYBOOK),
+        added: added.name,
+      }),
+    );
+  }
   if (form.get('action') === 'preview') {
     return htmlPage(context, 'playbook', header(context), playbookPage(context, settings, view));
   }

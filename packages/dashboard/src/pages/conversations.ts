@@ -332,7 +332,7 @@ function reviewPanel(message: Message): RawHtml | null {
       message.sources.map(
         (source) => html`<tr${source.cited ? raw(' data-cited="true"') : null}>
       <td class="db-nums">${source.ref > 0 ? String(source.ref) : '—'}</td>
-      <td>${source.title}</td>
+      <td>${source.kind === 'past' ? html`<span class="db-review__past">Earlier team answer</span> ${source.title}` : source.title}</td>
       <td class="db-nums">${source.similarity === null ? '—' : source.similarity.toFixed(2)}</td>
       <td>${foundBy(source)}</td>
       <td>${source.cited ? (source.inferred ? 'Followed, not cited' : source.ref > 0 ? 'Cited' : 'Attached') : 'Not used'}</td>
@@ -352,6 +352,7 @@ const CERTAINTY_LABEL: Record<NonNullable<Message['certainty']>, string> = {
 };
 
 function foundBy(source: Source): string {
+  if (source.kind === 'past') return 'The team’s past answers';
   const text = source.matchedBy.includes('text');
   const meaning = source.matchedBy.includes('semantic');
   if (text && meaning) return 'Words and meaning';

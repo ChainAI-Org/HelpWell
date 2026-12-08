@@ -69,6 +69,52 @@ describe('OpenRouterModel', () => {
     expect(response.usage.costUsd).toBe(0.001);
   });
 
+  it('marks the stable prefix for models that only cache what is marked', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const model = new OpenRouterModel({
+      apiKey: 'sk-test',
+      fetch: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ choices: [{ message: { content: 'ok' } }] });
+      },
+    });
+    const messages = [
+      { role: 'system' as const, content: 'stable\n\nturn', cachePrefix: 6 },
+      { role: 'user' as const, content: 'hi' },
+    ];
+    await model.chat({ model: 'anthropic/claude-sonnet-5.5', messages });
+    await model.chat({ model: 'openai/gpt-5', messages });
+    const [anthropic, openai] = bodies as { messages: { content: unknown }[] }[];
+    expect(anthropic!.messages[0]!.content).toEqual([
+      { type: 'text', text: 'stable', cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: '\n\nturn' },
+    ]);
+    expect(anthropic!.messages[1]!.content).toBe('hi');
+    // Cached on its own when the prefix repeats: sent as plain text.
+    expect(openai!.messages[0]!.content).toBe('stable\n\nturn');
+  });
+
+  it('marks a message that is all prefix as one cached block', async () => {
+    const bodies: { messages: { content: unknown }[] }[] = [];
+    const model = new OpenRouterModel({
+      apiKey: 'sk-test',
+      fetch: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ choices: [{ message: { content: 'ok' } }] });
+      },
+    });
+    await model.chat({
+      model: 'google/gemini-3-pro',
+      messages: [
+        { role: 'system', content: 'all stable', cachePrefix: 10 },
+        { role: 'user', content: 'hi' },
+      ],
+    });
+    expect(bodies[0]!.messages[0]!.content).toEqual([
+      { type: 'text', text: 'all stable', cache_control: { type: 'ephemeral' } },
+    ]);
+  });
+
   it('gives up on a hung upstream, so the agent reaches its fallback', async () => {
     const model = new OpenRouterModel({
       apiKey: 'sk-test',
@@ -95,6 +141,22 @@ describe('OpenRouterModel', () => {
     await expect(model.embed({ model: 'm', input: ['x'] })).rejects.toMatchObject({
       code: 'not_configured',
     });
+  });
+
+  it('names the fix when the key is out of credit, keeping OpenRouter’s words', async () => {
+    const upstream =
+      'This request requires more credits, or fewer max_tokens. You requested up to 16000 tokens, but can only afford 4000.';
+    const model = new OpenRouterModel({
+      apiKey: 'sk-low',
+      fetch: async () => jsonResponse({ error: { message: upstream, code: 402 } }, 402),
+    });
+    const error = await model
+      .chat({ model: 'm', messages: [{ role: 'user', content: 'x' }] })
+      .catch((e: unknown) => e);
+    expect(isHelpWellError(error)).toBe(true);
+    expect((error as HelpWellError).message).toContain('openrouter.ai/settings/credits');
+    expect((error as HelpWellError).publicMessage).toContain('out of credit');
+    expect((error as HelpWellError).details).toMatchObject({ status: 402, upstream });
   });
 
   it('honours the caller’s own abort signal', async () => {

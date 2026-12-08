@@ -18,6 +18,12 @@ export interface ModelMessage {
   /** set on tool messages, matching the call they answer */
   toolCallId?: string;
   name?: string;
+  /**
+   * The first this-many characters of `content` are the same on every call (the system prompt's
+   * instructions, playbook and reply format), so a provider may cache them. Models that cache a
+   * repeated prefix on their own ignore it; Anthropic and Gemini models need the prefix marked.
+   */
+  cachePrefix?: number;
 }
 
 export interface ModelToolCall {
@@ -137,7 +143,7 @@ export class OpenRouterModel implements ModelPort {
     this.#requireKey();
     const body = {
       model: request.model,
-      messages: request.messages.map(toOpenRouterMessage),
+      messages: request.messages.map((message) => toOpenRouterMessage(message, request.model)),
       temperature: request.temperature ?? 0.2,
       max_tokens: request.maxTokens ?? 1024,
       ...(request.tools?.length
@@ -249,13 +255,20 @@ export class OpenRouterModel implements ModelPort {
       }
 
       if (!response.ok || json.error) {
-        const message = json.error?.message ?? `OpenRouter returned ${response.status}`;
+        const upstream = json.error?.message ?? `OpenRouter returned ${response.status}`;
         // 401 is the customer's key, not our bug: say so plainly so the
         // Connections screen can show "your key was rejected".
         const code =
           response.status === 401 || response.status === 403 ? 'not_configured' : 'upstream_failed';
+        // 402 is the key's credit: OpenRouter's own wording ("can only afford 4000")
+        // reads like a request that was too large, so name the fix instead.
+        const message =
+          response.status === 402
+            ? 'The OpenRouter key is out of credit for this request. Add credits at openrouter.ai/settings/credits, or raise the key’s credit limit at openrouter.ai/settings/keys.'
+            : upstream;
         throw new HelpWellError(code, message, {
-          details: { status: response.status, code: json.error?.code },
+          publicMessage: response.status === 402 ? message : undefined,
+          details: { status: response.status, code: json.error?.code, upstream },
         });
       }
 
@@ -276,7 +289,15 @@ export class OpenRouterModel implements ModelPort {
   }
 }
 
-function toOpenRouterMessage(message: ModelMessage): Record<string, unknown> {
+/**
+ * Models whose prompt cache only covers what the request marks (OpenRouter's `cache_control`).
+ * OpenAI, DeepSeek, Grok and the rest cache a repeated prefix without being asked.
+ */
+export function marksCache(model: string): boolean {
+  return /^(anthropic\/|google\/gemini)/i.test(model);
+}
+
+function toOpenRouterMessage(message: ModelMessage, model = ''): Record<string, unknown> {
   if (message.role === 'tool') {
     return {
       role: 'tool',
@@ -294,6 +315,22 @@ function toOpenRouterMessage(message: ModelMessage): Record<string, unknown> {
         type: 'function',
         function: { name: c.name, arguments: JSON.stringify(c.arguments) },
       })),
+    };
+  }
+  const prefix = Math.min(message.cachePrefix ?? 0, message.content.length);
+  if (prefix > 0 && marksCache(model)) {
+    const rest = message.content.slice(prefix);
+    return {
+      role: message.role,
+      content: [
+        {
+          type: 'text',
+          text: message.content.slice(0, prefix),
+          cache_control: { type: 'ephemeral' },
+        },
+        // A message that is all prefix is one cached block.
+        ...(rest ? [{ type: 'text', text: rest }] : []),
+      ],
     };
   }
   return { role: message.role, content: message.content };

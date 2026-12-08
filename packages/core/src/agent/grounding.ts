@@ -266,3 +266,33 @@ function stem(word: string): string {
   if (word.length > 3 && word.endsWith('s') && !word.endsWith('ss')) return word.slice(0, -1);
   return word;
 }
+
+/**
+ * The team's past answers the reply used, by their markers ([P1], [P2]), and
+ * the reply without them. Only markers for answers the prompt held count; the
+ * customer never sees one either way.
+ */
+export function stripPastMarkers(text: string, count: number): { text: string; used: number[] } {
+  const used: number[] = [];
+  const stripped = text.replace(/[ \t]*\[P(\d{1,2})\](?![(:])/gi, (match, n: string) => {
+    const ref = Number(n);
+    if (ref < 1 || ref > count) return match;
+    if (!used.includes(ref)) used.push(ref);
+    return '';
+  });
+  return { text: stripped.trim(), used };
+}
+
+/**
+ * Whether the reply used the house rules, by its [H] markers, and the reply
+ * without them. The house rules are the team's own words, so an answer from
+ * them is grounded even when no help center passage matched.
+ */
+export function stripRulesMarkers(text: string): { text: string; used: boolean } {
+  let used = false;
+  const stripped = text.replace(/[ \t]*\[H\](?![(:])/g, () => {
+    used = true;
+    return '';
+  });
+  return { text: used ? stripped.trim() : text, used };
+}

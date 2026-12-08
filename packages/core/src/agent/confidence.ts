@@ -81,6 +81,18 @@ export interface ConfidenceInput {
   conversational?: boolean;
   /** The message was a greeting, a thanks or an "ok" (small-talk.ts), not a question. */
   smallTalk?: boolean;
+  /**
+   * The answer used one of the team's past answers (marked [P1]), and how
+   * closely the best one it used matched the question, 0-1. The team having
+   * answered the same question the same way counts like a matching article.
+   */
+  pastAnswer?: { strength: number } | null;
+  /**
+   * The answer used the house rules (marked [H]). They are the team's own
+   * words, kept for exactly what search cannot find, so using them counts like
+   * citing a strong matching article.
+   */
+  houseRules?: boolean;
 }
 
 export interface Confidence {
@@ -122,8 +134,18 @@ export function scoreConfidence(input: ConfidenceInput): Confidence {
     };
   }
 
-  const r = retrievalStrength(input.retrieval, input.passages);
-  const g = GROUNDING_WEIGHT[input.grounding];
+  const past = input.pastAnswer ? clamp(input.pastAnswer.strength) : null;
+  const rules = input.houseRules === true;
+  const r = Math.max(
+    retrievalStrength(input.retrieval, input.passages),
+    past ?? 0,
+    rules ? HOUSE_RULES_STRENGTH : 0,
+  );
+  const g = Math.max(
+    GROUNDING_WEIGHT[input.grounding],
+    past === null ? 0 : PAST_GROUNDING,
+    rules ? 1 : 0,
+  );
   let raw = input.certainty
     ? 0.35 * r + 0.35 * g + 0.3 * CERTAINTY_WEIGHT[input.certainty.level]
     : ((0.35 * r + 0.35 * g) / 0.7) * 0.9;
@@ -135,6 +157,10 @@ export function scoreConfidence(input: ConfidenceInput): Confidence {
   const parts = [
     capitalise(describeRetrieval(input.retrieval, input.passages)),
     describeGrounding(input.grounding, input.cited),
+    ...(past === null
+      ? []
+      : [`it used how the team answered the same question before (${past.toFixed(2)} match)`]),
+    ...(rules ? ["it answered from the team's own context (house rules)"] : []),
     certaintyText,
   ];
   return {
@@ -167,6 +193,19 @@ export function retrievalStrength(signals: RetrievalSignals, passages: number): 
   );
   return round(Math.min(1, 0.45 * text + 0.45 * similarity + (signals.agreement ? 0.1 : 0)));
 }
+
+/**
+ * Grounding for an answer that used a past answer: a teammate wrote it, but
+ * for someone else, so it counts a little less than citing an article.
+ */
+const PAST_GROUNDING = 0.8;
+
+/**
+ * Retrieval for an answer from the house rules: the team wrote them for this,
+ * but they are not matched to the question by search, so a little under a
+ * perfect match.
+ */
+const HOUSE_RULES_STRENGTH = 0.8;
 
 const GROUNDING_WEIGHT: Record<Grounding, number> = {
   cited: 1,
