@@ -71,7 +71,8 @@ export function mediaType(path: string): string | null {
 
 /* --------------------------------------------------------------- rewrite */
 
-const IMAGE = /!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g;
+/** `![alt](url)`, with an optional `"title"` after the URL, which is kept. */
+const IMAGE = /!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)((?:[ \t]+"[^"\n]*")?)\)/g;
 const FENCE = /^ {0,3}```/;
 
 /**
@@ -128,9 +129,9 @@ export function mapImageUrls(markdown: string, map: (url: string) => string | nu
         .map((part) =>
           part.startsWith('`')
             ? part
-            : part.replace(IMAGE, (whole, alt: string, url: string) => {
+            : part.replace(IMAGE, (whole, alt: string, url: string, title: string) => {
                 const mapped = map(url);
-                return mapped ? `![${alt}](${mapped})` : whole;
+                return mapped ? `![${alt}](${mapped}${title})` : whole;
               }),
         )
         .join('');

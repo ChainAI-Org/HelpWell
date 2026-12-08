@@ -50,10 +50,10 @@ import {
   field,
   formatDate,
   formatDateTime,
+  menuLink,
   notice,
-  pill,
   relativeTime,
-  searchBox,
+  rowMenu,
   segment,
   select,
   textArea,
@@ -75,114 +75,276 @@ export interface ArticleRow {
   embedded: boolean;
 }
 
+/** A collection's look, as its _meta.json gives it. */
+export interface CollectionLook {
+  id: string;
+  title: string;
+  icon: string;
+  tint: string;
+}
+
+/** The icons a collection can pick: the ones that read as a help center topic. */
+export const COLLECTION_ICONS = [
+  'book-open',
+  'rocket',
+  'users',
+  'credit-card',
+  'shield',
+  'zap',
+  'settings',
+  'wrench',
+  'puzzle',
+  'connections',
+  'message',
+  'inbox',
+  'reports',
+  'roadmap',
+  'sparkle',
+  'search',
+  'clock',
+  'download',
+  'eye',
+  'folder',
+  'rss',
+  'sun',
+] as const;
+
+const TINT_LABELS: [string, string][] = [
+  ['lavender', 'Your accent'],
+  ['peach', 'Peach'],
+  ['butter', 'Butter'],
+  ['mint', 'Mint'],
+];
+
+/** The list's status filter: one status at a time, each with its own address. */
+export const ARTICLE_FILTERS = ['published', 'draft', 'archived'] as const;
+export type ArticleFilter = (typeof ARTICLE_FILTERS)[number];
+
+/** "Cited N times" counts the agent's answers over this many days. */
+export const CITED_DAYS = 30;
+
+const FILTER_LABELS: Record<ArticleFilter, string> = {
+  published: 'Published',
+  draft: 'Drafts',
+  archived: 'Archived',
+};
+
+/** What a status means for a visitor and the agent, said once beside the filter. */
+const FILTER_SAYS: Record<ArticleFilter, string> = {
+  published: 'Everything published is live in the help center and known to the agent.',
+  draft: 'Drafts stay out of the help center and the agent until they are published.',
+  archived: 'Archived articles are hidden from the help center and the agent.',
+};
+
+const NONE_IN: Record<ArticleFilter, string> = {
+  published: 'Nothing is published yet',
+  draft: 'No drafts',
+  archived: 'Nothing is archived',
+};
+
+export interface KnowledgeView {
+  q?: string;
+  /** The status asked for. Left out, the list opens on the first status that has articles. */
+  status?: ArticleFilter;
+  /** Folder id -> the title, icon and tint its _meta.json gave it. */
+  collections?: Map<string, CollectionLook>;
+  /** Whether a collection's name, icon and color can be written to its _meta.json. */
+  editCollections?: boolean;
+  /** Slug -> how many of the agent's answers cited it in the last `CITED_DAYS` days. */
+  cited?: Map<string, number>;
+}
+
+/**
+ * A collection's name, icon and color, behind Edit in its heading while the collection is open.
+ * The help center, the widget's Help tab and its Home article blocks all draw these.
+ */
+function collectionEdit(base: string, id: string, look: CollectionLook | undefined): RawHtml {
+  const title = look?.title ?? titleCase(id);
+  const tint = look?.tint ?? 'lavender';
+  const glyph = look?.icon ?? 'book-open';
+  return html`<details class="db-coll__edit db-kb__edit" data-menu>
+  <summary aria-label="Edit the collection ${title}"><span class="db-coll__btn">${raw(icon('settings', 14))}<span>Edit</span></span></summary>
+  <form class="db-coll__form" method="post" action="${base}/_collection">
+    <input type="hidden" name="id" value="${id}">
+    <label class="db-field"><span class="db-field__label">Name</span><input class="db-input" type="text" name="title" value="${title}" required maxlength="80"></label>
+    <fieldset class="db-coll__icons"><legend class="db-field__label">Icon</legend>${join(
+      COLLECTION_ICONS.map(
+        (name) =>
+          html`<label class="db-coll__pick" title="${titleCase(name)}"><input type="radio" name="icon" value="${name}"${name === glyph ? raw(' checked') : null}><span>${raw(icon(name, 17))}</span></label>`,
+      ),
+    )}</fieldset>
+    <fieldset class="db-coll__tints"><legend class="db-field__label">Color</legend>${join(
+      TINT_LABELS.map(
+        ([value, label]) =>
+          html`<label class="db-coll__tint"><input type="radio" name="tint" value="${value}"${value === tint ? raw(' checked') : null}><span class="db-coll__swatch" data-tint="${value}"></span><span>${label}</span></label>`,
+      ),
+    )}</fieldset>
+    <div class="db-coll__actions"><button class="db-btn db-btn--primary" type="submit">Save collection</button></div>
+  </form>
+</details>`;
+}
+
+/**
+ * Knowledge base: one search, one status at a time, and the articles under their collections,
+ * which fold. A row is the article's title, its one line and when it changed; how often the agent
+ * cited it shows only when it did.
+ */
 export function knowledgePage(
   context: DashboardContext,
   articles: ArticleRow[],
-  query: { q?: string },
-  /** Folder id -> the title its _meta.json gave it. */
-  collectionTitles: Map<string, string> = new Map(),
+  view: KnowledgeView = {},
 ): RawHtml {
   const base = `${context.basePath}/knowledge`;
+  const collections = view.collections ?? new Map<string, CollectionLook>();
+  const writes = can(context, 'content');
+
+  const counts: Record<ArticleFilter, number> = { published: 0, draft: 0, archived: 0 };
+  for (const article of articles)
+    if (article.status in counts) counts[article.status as ArticleFilter] += 1;
+  // Opens on what is there: the published articles, else the drafts waiting, else the archive.
+  const status = view.status ?? ARTICLE_FILTERS.find((filter) => counts[filter] > 0) ?? 'published';
+  const shown = articles.filter((article) => article.status === status);
+  const address = (filter: ArticleFilter) =>
+    `${base}?${new URLSearchParams({ ...(view.q ? { q: view.q } : {}), status: filter })}`;
+
+  const newMenu = writes
+    ? html`<details class="db-more db-kb__new" data-menu>
+    <summary class="db-btn db-btn--primary">${raw(icon('plus', 15))}<span>New article</span>${raw(icon('chevron', 13))}</summary>
+    <div class="db-more__list">
+      ${menuLink('Blank article', `${base}/new`, 'article')}
+      ${menuLink('From template', `${base}/_templates`, 'book-open')}
+      ${
+        // Importing writes articles into a knowledge base that is saved here; a repo has the CLI.
+        managedContent(context) && can(context, 'configure')
+          ? menuLink('Import from another help center', `${base}/_import`, 'download')
+          : null
+      }
+    </div>
+  </details>`
+    : null;
+
+  const toolbar = html`<div class="db-toolbar db-kb__bar">
+  <form class="db-search" method="get" action="${base}" role="search">
+    ${raw(icon('search', 15))}
+    <input name="q" value="${view.q ?? ''}" placeholder="Search articles" aria-label="Search articles">
+    ${view.status ? html`<input type="hidden" name="status" value="${view.status}">` : null}
+  </form>
+  ${
+    articles.length > 0
+      ? html`<nav class="db-segment db-kb__filter" aria-label="Status">${join(
+          ARTICLE_FILTERS.map(
+            (filter) =>
+              html`<a href="${address(filter)}"${filter === status ? raw(' aria-current="page"') : null}>${FILTER_LABELS[filter]}${
+                counts[filter] > 0
+                  ? html` <span class="db-kb__n">${String(counts[filter])}</span>`
+                  : null
+              }</a>`,
+          ),
+        )}</nav>
+  <p class="db-kb__say">${FILTER_SAYS[status]}</p>`
+      : null
+  }
+  ${newMenu}
+</div>`;
+
+  if (articles.length === 0) {
+    if (view.q)
+      return html`
+${toolbar}
+${empty('knowledge', 'Nothing matches that', 'Try a different search.', null)}`;
+    // Nothing to search or filter yet: the ways to start are the page.
+    return empty(
+      'knowledge',
+      'No articles yet',
+      byMode(
+        context,
+        'Articles are Markdown files in your repo. Write the first one here, or run `helpwell docs generate` to draft a set from your code, then `helpwell sync` to index them.',
+        writes
+          ? 'Write the first one here. Published articles appear in the help center and the agent once they are indexed. Drafts stay private.'
+          : 'Published articles appear in the help center and the agent once they are indexed.',
+      ),
+      writes
+        ? html`<div class="db-kb__start">${button('New article', { href: `${base}/new`, glyph: 'plus', tone: 'primary' })}${button(
+            'From template',
+            { href: `${base}/_templates`, glyph: 'book-open' },
+          )}${
+            managedContent(context) && can(context, 'configure')
+              ? button('Import from another help center', {
+                  href: `${base}/_import`,
+                  glyph: 'download',
+                })
+              : null
+          }</div>`
+        : null,
+    );
+  }
 
   const byCollection = new Map<string, ArticleRow[]>();
-  for (const article of articles) {
+  for (const article of shown) {
     const list = byCollection.get(article.collection) ?? [];
     list.push(article);
     byCollection.set(article.collection, list);
   }
+  // A short list, or a search, shows every article; a long one opens on its first two collections.
+  const openAll = Boolean(view.q) || shown.length <= 12;
 
-  const published = articles.filter((a) => a.status === 'published').length;
-  const drafts = articles.filter((a) => a.status === 'draft').length;
-  const archived = articles.filter((a) => a.status === 'archived').length;
-  const embedded = articles.filter((a) => a.embedded).length;
+  const row = (article: ArticleRow): RawHtml => {
+    const link = `${base}/${slugPath(article.slug)}`;
+    const cited = view.cited?.get(article.slug) ?? 0;
+    return html`<li class="db-kb__row">
+      <a class="db-kb__link" href="${link}">
+        <span class="db-kb__top"><span class="db-kb__name">${article.title}</span>${
+          cited > 0
+            ? html`<span class="db-kb__cited" title="In the agent’s answers, last ${String(CITED_DAYS)} days">Cited ${cited === 1 ? 'once' : `${String(cited)} times`}</span>`
+            : null
+        }</span>
+        ${article.description ? html`<span class="db-kb__desc">${article.description}</span>` : null}
+      </a>
+      <span class="db-kb__when">Updated ${relativeTime(article.updated_at, context)}</span>
+      ${
+        writes
+          ? rowMenu(`More for ${article.title}`, [
+              menuLink('Edit', `${link}?edit=1`, 'article'),
+              menuLink('History and numbers', link, 'clock'),
+            ])
+          : null
+      }
+    </li>`;
+  };
 
-  const toolbar = html`<div class="db-toolbar">
-  ${searchBox(base, query.q ?? '', 'Search the knowledge base')}
-  <span class="db-muted" style="margin-inline-start:auto">
-    ${String(published)} published · ${String(drafts)} draft · ${String(archived)} archived · ${String(embedded)} embedded
-  </span>
-</div>`;
-
-  if (articles.length === 0) {
-    return html`
-${toolbar}
-${empty(
-  'knowledge',
-  query.q ? 'Nothing matches that' : 'No articles yet',
-  query.q
-    ? 'Try a different search.'
-    : byMode(
-        context,
-        'Articles are Markdown files in your repo. Write the first one here, or run `helpwell docs generate` to draft a set from your code, then `helpwell sync` to index them.',
-        'Write the first one here. Published articles appear in the help center and the agent once they are indexed. Drafts stay private.',
-      ),
-  query.q || !can(context, 'content')
-    ? null
-    : button('New article', { href: `${base}/new`, glyph: 'plus', tone: 'primary' }),
-)}`;
-  }
+  const groups = [...byCollection.entries()].map(([collection, rows], index) => {
+    const look = collections.get(collection);
+    // A search opens every collection it found something in, whatever was folded before.
+    return html`<details class="db-kb__group"${view.q ? null : html` data-remember="kb:${collection}"`}${
+      openAll || index < 2 ? raw(' open') : null
+    }>
+    <summary class="db-kb__head">
+      <span class="db-coll__icon" data-tint="${look?.tint ?? 'lavender'}" aria-hidden="true">${raw(icon(look?.icon ?? 'book-open', 16))}</span>
+      <h2 class="db-kb__title">${look?.title ?? titleCase(collection)}</h2>
+      <span class="db-kb__count">${String(rows.length)} article${rows.length === 1 ? '' : 's'}</span>
+      <span class="db-kb__chev" aria-hidden="true">${raw(icon('chevron', 15))}</span>
+    </summary>
+    ${view.editCollections ? collectionEdit(base, collection, look) : null}
+    <ul class="db-kb__rows">${join(rows.map(row))}</ul>
+  </details>`;
+  });
 
   return html`
 ${toolbar}
-
-${notice(
-  'info',
-  managedContent(context)
-    ? html`Articles are saved here. Published articles appear in the help center and the agent
-    once they are indexed. Draft and archived articles stay hidden. This screen shows what is indexed right now.`
-    : html`Your repo is the source of truth. Articles are Markdown files there: edit one in the repo
-    and run <code>helpwell sync</code>, or edit it here, where Save writes the file through your
-    app or hands it to you to put there. This screen shows what is indexed right now.`,
-)}
-
-${join(
-  [...byCollection.entries()].map(
-    ([collection, rows]) => html`
-<section style="margin-bottom:22px">
-  <h2 style="font-size:13px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--hw-muted);margin:0 0 10px">
-    ${collectionTitles.get(collection) ?? titleCase(collection)} <span style="font-weight:600">· ${String(rows.length)}</span>
-  </h2>
-  <div class="db-tablewrap">
-    <table class="db-table">
-      <thead>
-        <tr><th>Article</th><th>Status</th><th>Reading time</th><th>Search</th><th>Updated</th></tr>
-      </thead>
-      <tbody>
-        ${join(
-          rows.map(
-            (article) => html`
-        <tr>
-          <td>
-            <a href="${base}/${slugPath(article.slug)}">${article.title}</a>
-            ${
-              article.description
-                ? html`<div class="db-muted db-truncate" style="font-size:12.5px;margin-top:2px">${article.description}</div>`
-                : null
-            }
-          </td>
-          <td>${statusPill(article.status)}</td>
-          <td class="db-nums">${String(article.reading_minutes)} min</td>
-          <td>${
-            article.embedded ? pill('accent', 'Text + semantic') : pill('neutral', 'Text only')
-          }</td>
-          <td class="db-muted">${relativeTime(article.updated_at, context)}</td>
-        </tr>`,
-          ),
-        )}
-      </tbody>
-    </table>
-  </div>
-</section>`,
-  ),
-)}`;
+${
+  shown.length === 0
+    ? html`<p class="db-kb__none">${view.q ? `${NONE_IN[status]} that match${status === 'draft' ? '' : 'es'} “${view.q}”.` : `${NONE_IN[status]}.`}</p>`
+    : html`<section class="db-kb" aria-label="${FILTER_LABELS[status]} articles">${join(groups)}</section>`
 }
-
-function statusPill(status: string): RawHtml {
-  return status === 'published'
-    ? pill('good', 'Published')
-    : status === 'draft'
-      ? pill('warn', 'Draft')
-      : pill('neutral', 'Archived');
+${
+  managedContent(context)
+    ? can(context, 'configure')
+      ? html`<p class="db-kb__foot">Moved or renamed an article? <a href="${base}/_redirects">Redirects</a> send its old address to the new one.</p>`
+      : null
+    : html`<p class="db-kb__foot">Your repo is the source of truth. Articles are Markdown files there: edit one in the repo
+    and run <code>helpwell sync</code>, or edit it here, where Save writes the file through your
+    app or hands it to you to put there.</p>`
+}`;
 }
 
 export interface ArticleDetailRow extends ArticleRow {
@@ -621,7 +783,7 @@ function screenshotsCard(context: DashboardContext, docs: string, canUpload = fa
       canUpload ? 'Images' : 'Screenshots',
       null,
       canUpload
-        ? html`<p style="margin:0;font-size:13px">Paste, drop or pick an image in the Markdown box and it is
+        ? html`<p style="margin:0;font-size:13px">Paste, drop or pick an image in the article body and it is
       uploaded and put where the cursor is. Or use an https:// address,
       <code>![The billing page](https://…/billing.png)</code>.</p>`
         : html`<p style="margin:0;font-size:13px">Reference an image stored with your articles by its path,
@@ -635,12 +797,27 @@ function screenshotsCard(context: DashboardContext, docs: string, canUpload = fa
       <code>![The billing page](../_screenshots/billing.png)</code>. <code>helpwell capture</code>
       retakes them from your running app, annotated, and <code>helpwell sync</code> serves them.${
         canUpload
-          ? ' An image pasted, dropped or picked in the Markdown box is saved in the docs folder, under _media.'
+          ? ' An image pasted, dropped or picked in the article body is saved in the docs folder, under _media.'
           : null
       }</p>`,
     setupPromptPanel('capture', captureSetupPrompt({ docs })),
     setupPromptPanel('capture-login', captureLoginSetupPrompt({ docs })),
   );
+}
+
+/**
+ * What an article still leaves for the team, marked in a rendered preview:
+ * each `[TODO: …]` fact, and each link still pointing at `#`. Only ever run
+ * on the renderer's own output, where both forms are plain text and plain
+ * anchors, never inside a tag's attributes but an href.
+ */
+export function markTemplateSlots(rendered: string): string {
+  return rendered
+    .replace(/\[TODO:[^\]<\n]*\]/g, (slot) => `<mark class="db-slot">${slot}</mark>`)
+    .replace(
+      /<a href="#">/g,
+      '<a href="#" class="db-slot-link" title="Point this link at one of your articles">',
+    );
 }
 
 /**
@@ -655,6 +832,7 @@ export function previewStyles(): RawHtml {
 .db-preview h2 { font-size: 19px; } .db-preview h3 { font-size: 16.5px; } .db-preview h4 { font-size: 15px; }
 .db-preview p, .db-preview ul, .db-preview ol, .db-preview pre, .db-preview blockquote { margin: 0 0 14px; }
 .db-preview img, .db-preview video { max-width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--hw-hairline); }
+.db-preview img { display: block; width: auto; max-width: min(100%, 560px); max-height: 420px; margin-inline: auto; object-fit: contain; }
 .db-preview pre { background: var(--hw-inner); padding: 12px 14px; border-radius: 12px; overflow-x: auto; }
 .db-preview code { font-size: .9em; background: var(--hw-control); padding: 1px 5px; border-radius: 6px; }
 .db-preview pre code { background: none; padding: 0; }
@@ -662,6 +840,8 @@ export function previewStyles(): RawHtml {
 .db-preview table { border-collapse: collapse; width: 100%; font-size: 14px; }
 .db-preview th, .db-preview td { padding: 8px 10px; text-align: start; border-bottom: 1px solid var(--hw-hairline); }
 .db-preview .hc-anchor { display: none; }
+.db-preview mark.db-slot { background: color-mix(in srgb, var(--hw-warn) 20%, transparent); color: inherit; border-radius: 5px; padding: 0 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.db-preview a.db-slot-link { text-decoration: underline wavy color-mix(in srgb, var(--hw-warn) 70%, transparent); text-underline-offset: 3px; }
 ${markdownBlockStyles('.db-preview')}
 @media (min-width: 1100px) { .db-split--editor { grid-template-columns: 320px minmax(0, 1fr); } }
 .db-editor__panes { display: grid; gap: 14px; }

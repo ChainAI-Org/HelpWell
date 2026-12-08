@@ -156,7 +156,9 @@ describe("contentMode: 'managed'", () => {
   it('says what saving does instead: saved here, live once indexed', async () => {
     const app = mount('managed');
     await syncContent(db, app.content);
-    expect((await app.get('/knowledge')).text).toContain('Articles are saved here.');
+    expect((await app.get('/knowledge')).text).toContain(
+      'Everything published is live in the help center and known to the agent.',
+    );
     const article = (await app.get('/knowledge/billing/invoices')).text;
     expect(article).toContain('A save goes live once the article is indexed.');
     expect((await app.get('/playbook?saved=1')).text).toContain(

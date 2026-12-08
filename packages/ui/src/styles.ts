@@ -82,7 +82,7 @@ button { border: 0; background: none; cursor: pointer; padding: 0; }
 .hc-tablewrap { overflow-x: auto; margin: 0 0 16px; }
 
 .${prefix}-empty { padding: 64px 24px; text-align: center; color: var(--hw-muted); }
-.${prefix}-empty svg { width: 34px; height: 34px; opacity: .45; margin-bottom: 8px; }
+.${prefix}-empty > svg { width: 34px; height: 34px; opacity: .45; margin-bottom: 8px; }
 .${prefix}-empty h2 { margin: 0 0 6px; font-size: 17px; color: var(--hw-ink2); }
 .${prefix}-empty p { margin: 0 0 18px; font-size: 13.5px; }
 

@@ -79,11 +79,17 @@ describe('embedded', () => {
     const withTitle = await (await mount({ embedded: true }).get('/knowledge')).text();
     expect(withTitle).toContain('<h1>Knowledge base</h1>');
 
-    const page = await (await mount({ embedded: true, hideTitle: true }).get('/knowledge')).text();
+    const page = await (await mount({ embedded: true, hideTitle: true }).get('/forms')).text();
     expect(page).not.toContain('<h1>');
     expect(page).toContain('class="db-top db-top--bare"');
     expect(page).toContain('class="db-btn db-btn--primary"');
-    expect(page).toContain('<title>Knowledge base');
+    expect(page).toContain('<title>Forms');
+
+    // A page whose buttons are in its own bar has no header left to draw.
+    const list = await (await mount({ embedded: true, hideTitle: true }).get('/knowledge')).text();
+    expect(list).not.toContain('<h1>');
+    expect(list).not.toContain('<header class="db-top');
+    expect(list).toContain('<title>Knowledge base');
 
     // Standalone dashboards keep their heading.
     const standalone = await (await mount().get('/knowledge')).text();
@@ -208,5 +214,103 @@ describe('access', () => {
       access: () => ({ content: false, configure: false }),
     });
     expect(await (await reader.get('/knowledge')).text()).not.toContain('New article');
+  });
+
+  it('keeps a setting the host locks on, with the plan that unlocks it', async () => {
+    const open = await (await mount({}).get('/settings?tab=knowledge')).text();
+    expect(open).toContain('data-patch="helpCenter.poweredBy"');
+
+    const app = mount({
+      access: () => ({
+        content: true,
+        configure: true,
+        locked: { 'helpCenter.poweredBy': 'Growth plan' },
+      }),
+    });
+    const page = await (await app.get('/settings?tab=knowledge')).text();
+    expect(page).not.toContain('data-patch="helpCenter.poweredBy"');
+    expect(page).toContain('db-switch__lock">Growth plan');
+  });
+});
+
+describe('the help center draft', () => {
+  it('holds the look for "Publish changes" beside a preview, and fonts save as before', async () => {
+    const page = await (await mount({}).get('/settings?tab=knowledge')).text();
+    const draft = page.slice(
+      page.indexOf('data-draft="help-center"'),
+      page.indexOf('Headline font'),
+    );
+    expect(draft).toContain('data-patch="helpCenter.layout"');
+    expect(draft).toContain('data-patch="helpCenter.theme.tone"');
+    expect(draft).toContain('data-patch="helpCenter.theme.accent"');
+    expect(draft).toContain('data-draft-frame');
+    expect(draft).toContain('Publish changes');
+    expect(draft).not.toContain('data-patch="helpCenter.theme.logoUrl"');
+
+    const embedded = await (
+      await mount({ embedded: true, contentMode: 'managed' }).get('/settings?tab=knowledge')
+    ).text();
+    expect(embedded).toContain('data-draft="help-center"');
+    expect(embedded).not.toContain('data-draft-frame');
+  });
+});
+
+describe('collection looks', () => {
+  it('edits a collection name, icon and color from the knowledge base, in the file and the index', async () => {
+    const content = createMemoryContentSource({
+      'billing/_meta.json': '{"title":"Billing","order":2}\n',
+      'billing/invoices.md': '---\ntitle: Exporting invoices\n---\n\nOpen Billing.\n',
+    });
+    await syncContent(db, content);
+    const { get, post } = mount({ content });
+
+    const page = await (await get('/knowledge')).text();
+    expect(page).toContain(`action="${BASE}/knowledge/_collection"`);
+    expect(page).toContain('value="book-open" checked');
+
+    const saved = await post('/knowledge/_collection', {
+      id: 'billing',
+      title: 'Plans and billing',
+      icon: 'credit-card',
+      tint: 'peach',
+    });
+    expect(saved.status).toBe(303);
+    // Kept what it did not change, and nothing that is not a known icon or tint gets in.
+    expect(JSON.parse((await content.readText('billing/_meta.json')) ?? '{}')).toEqual({
+      title: 'Plans and billing',
+      order: 2,
+      icon: 'credit-card',
+      tint: 'peach',
+    });
+    const [row] = rowsOf<{ title: string; icon: string; tint: string }>(
+      await db.execute(
+        sql`SELECT title, icon, tint FROM helpwell.collection_index WHERE id = 'billing'`,
+      ),
+    );
+    expect(row).toEqual({ title: 'Plans and billing', icon: 'credit-card', tint: 'peach' });
+
+    await post('/knowledge/_collection', { id: 'billing', icon: '<script>', tint: 'neon' });
+    const [kept] = rowsOf<{ icon: string; tint: string }>(
+      await db.execute(sql`SELECT icon, tint FROM helpwell.collection_index WHERE id = 'billing'`),
+    );
+    expect(kept).toEqual({ icon: 'credit-card', tint: 'peach' });
+    // An unknown collection makes no folder.
+    await post('/knowledge/_collection', { id: 'nope', icon: 'zap' });
+    expect(await content.readText('nope/_meta.json')).toBeNull();
+  });
+
+  it('offers no Edit without somewhere to write, or to someone who cannot edit content', async () => {
+    const content = createMemoryContentSource({
+      'billing/invoices.md': '---\ntitle: Exporting invoices\n---\n\nOpen Billing.\n',
+    });
+    await syncContent(db, content);
+    const readOnly = await (await mount({}).get('/knowledge')).text();
+    expect(readOnly).not.toContain('_collection');
+    const viewer = await (
+      await mount({ content, access: () => ({ content: false, configure: false }) }).get(
+        '/knowledge',
+      )
+    ).text();
+    expect(viewer).not.toContain('_collection');
   });
 });

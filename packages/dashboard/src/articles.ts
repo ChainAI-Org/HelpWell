@@ -21,17 +21,26 @@ import type { ModelPort } from '@helpwell/core/agent';
 import { setGapStatus } from '@helpwell/core/agent';
 import {
   ARTICLE_STATUSES,
+  ARTICLE_TEMPLATE_CATEGORIES,
+  ARTICLE_TEMPLATES,
   type ArticleStatus,
+  type ArticleTemplateCategory,
   articleWriter,
+  type ContentSource,
   collectionId,
   composeArticle,
   EMPTY_ARTICLE_MESSAGE,
+  fillArticleTemplate,
+  getArticleTemplate,
   isEmptyArticleBody,
   type MediaPaths,
   newArticlePath,
   parseFrontmatter,
   rewriteMediaUrls,
   screenshotsRelativeToDocs,
+  searchArticleTemplates,
+  TINTS,
+  templateSlots,
 } from '@helpwell/core/content';
 import { type Db, rowsOf } from '@helpwell/core/db';
 import {
@@ -48,21 +57,27 @@ import { fillPathTemplate, html, renderMarkdown, slugPath } from '@helpwell/ui';
 import { sql } from 'drizzle-orm';
 import { dashboardAssetStore, uploadArticleImage } from './article-assets.js';
 import { button, empty, formatDateTime, notice } from './components.js';
-import { byMode, managedContent } from './content-mode.js';
+import { byMode } from './content-mode.js';
 import { can, type DashboardContext, renderDashboard } from './layout.js';
 import { dashboardModel } from './model.js';
 import { gapContext } from './pages/gap-draft.js';
 import { importPost, importScreen } from './pages/import.js';
 import {
+  ARTICLE_FILTERS,
   type ArticleDetailRow,
   type ArticleRow,
   articlePage,
+  CITED_DAYS,
+  COLLECTION_ICONS,
+  type CollectionLook,
   type EditorState,
   type EditorView,
   editorPage,
   knowledgePage,
+  markTemplateSlots,
 } from './pages/knowledge.js';
 import { redirectsPost, redirectsScreen } from './pages/redirects.js';
+import { templatesPage } from './pages/templates.js';
 import type { DashboardConfig } from './server.js';
 
 /** GET `/knowledge/...`. `rest` is what follows `knowledge`, decoded. */
@@ -72,11 +87,12 @@ export async function knowledgeScreen(
   rest: string[],
   url: URL,
 ): Promise<Response> {
-  if (rest.length === 0) return listScreen(config.db, context, url);
+  if (rest.length === 0) return listScreen(config.db, context, url, config.content?.write);
   if (rest.length === 1 && rest[0] === 'new') return newScreen(config, context, url);
   // Underscored names are never a collection, so never an article's slug.
   if (rest.length === 1 && rest[0] === '_redirects') return redirectsScreen(config, context, url);
   if (rest.length === 1 && rest[0] === '_import') return importScreen(config, context, url);
+  if (rest.length === 1 && rest[0] === '_templates') return templatesScreen(config, context, url);
 
   const slug = rest.join('/');
   if (url.searchParams.has('edit')) return editScreen(config, context, slug);
@@ -96,6 +112,8 @@ export async function knowledgePost(
   }
   if (rest.length === 1 && rest[0] === '_redirects') return redirectsPost(config, context, request);
   if (rest.length === 1 && rest[0] === '_import') return importPost(config, context, request);
+  if (rest.length === 1 && rest[0] === '_collection')
+    return collectionPost(config, context, request);
 
   const form = await request.formData();
   const value = (name: string) => {
@@ -196,6 +214,56 @@ export async function knowledgePost(
 }
 
 /**
+ * Edit a collection's name, icon and color: merged into its `_meta.json` (so the next sync agrees)
+ * and into the index at once, so the help center and the widget show it without waiting.
+ */
+async function collectionPost(
+  config: DashboardConfig,
+  context: DashboardContext,
+  request: Request,
+): Promise<Response> {
+  if (!can(context, 'content')) return page(context, 'Knowledge base', notFoundBody(context), 404);
+  const source = config.content;
+  if (!source?.write) return redirect(`${context.basePath}/knowledge`);
+  const form = await request.formData();
+  const value = (name: string) => {
+    const entry = form.get(name);
+    return typeof entry === 'string' ? entry.trim() : '';
+  };
+  const id = value('id');
+  const known = await listCollections(config.db, { includeIdentified: true });
+  const current = known.find((c) => c.id === id);
+  // Only a collection that exists, so this never makes a folder.
+  if (!current || !/^[a-z0-9][a-z0-9-]*$/i.test(id)) {
+    return redirect(`${context.basePath}/knowledge`);
+  }
+  const title = value('title').slice(0, 80) || current.title;
+  const icon = (COLLECTION_ICONS as readonly string[]).includes(value('icon'))
+    ? value('icon')
+    : current.icon;
+  const tint = (TINTS as readonly string[]).includes(value('tint')) ? value('tint') : current.tint;
+
+  const path = `${id}/_meta.json`;
+  let meta: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse((await source.readText(path)) ?? '{}') as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      meta = parsed as Record<string, unknown>;
+    }
+  } catch {
+    meta = {};
+  }
+  await source.write(path, `${JSON.stringify({ ...meta, title, icon, tint }, null, 2)}\n`);
+  await config.db.execute(sql`
+    INSERT INTO helpwell.collection_index (id, title, icon, tint, updated_at)
+    VALUES (${id}, ${title}, ${icon}, ${tint}, now())
+    ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, icon = EXCLUDED.icon,
+      tint = EXCLUDED.tint, updated_at = now()
+  `);
+  return redirect(`${context.basePath}/knowledge?collection_saved=1`);
+}
+
+/**
  * Restore: the old version saved again as the newest, through the same hook
  * or source as any save, so history is only ever added to.
  */
@@ -264,13 +332,22 @@ async function restoredFlash(
 
 /* ----------------------------------------------------------------- reads */
 
-async function listScreen(db: Db, context: DashboardContext, url: URL): Promise<Response> {
+async function listScreen(
+  db: Db,
+  context: DashboardContext,
+  url: URL,
+  collectionWriter?: ContentSource['write'],
+): Promise<Response> {
   const q = url.searchParams.get('q')?.trim();
+  const asked = url.searchParams.get('status');
+  const status = ARTICLE_FILTERS.find((filter) => filter === asked);
   const filter = q
     ? sql`(lower(title) LIKE ${`%${q.toLowerCase()}%`} OR lower(coalesce(description, '')) LIKE ${`%${q.toLowerCase()}%`})`
     : sql`TRUE`;
+  // How often the agent's answers leaned on each article lately.
+  const since = new Date(Date.now() - CITED_DAYS * 86_400_000).toISOString();
 
-  const [result, collections] = await Promise.all([
+  const [result, collections, cited] = await Promise.all([
     db.execute(sql`
       SELECT slug, title, description, collection, status, reading_minutes, updated_at,
              (embedding IS NOT NULL) AS embedded
@@ -281,17 +358,32 @@ async function listScreen(db: Db, context: DashboardContext, url: URL): Promise<
     // The dashboard is already behind the host app's auth, so it sees the
     // collections a visitor would not.
     listCollections(db, { includeIdentified: true }),
+    db.execute(sql`
+      WITH cited AS (
+        SELECT c->>'slug' AS slug
+        FROM helpwell.messages m
+        CROSS JOIN LATERAL jsonb_array_elements(m.citations) AS c
+        WHERE m.role = 'agent' AND m.created_at >= ${since}
+      )
+      SELECT slug, count(*) AS citations FROM cited GROUP BY slug
+    `),
   ]);
 
   return page(
     context,
     'Knowledge base',
-    knowledgePage(
-      context,
-      rowsOf<ArticleRow>(result),
-      { q: q ?? undefined },
-      new Map(collections.map((c) => [c.id, c.title])),
-    ),
+    knowledgePage(context, rowsOf<ArticleRow>(result), {
+      q: q ?? undefined,
+      status,
+      collections: new Map(collections.map((c) => [c.id, c]) as [string, CollectionLook][]),
+      editCollections: Boolean(collectionWriter) && can(context, 'content'),
+      cited: new Map(
+        rowsOf<{ slug: string; citations: number | string }>(cited).map((row) => [
+          row.slug,
+          Number(row.citations),
+        ]),
+      ),
+    }),
     200,
     {
       subtitle: byMode(
@@ -299,23 +391,6 @@ async function listScreen(db: Db, context: DashboardContext, url: URL): Promise<
         'Markdown in your repo, indexed for search and for the agent.',
         'Your help articles, indexed for search and for the agent.',
       ),
-      actions: html`${
-        // Redirects and imports are files in the repo there, made by the CLI.
-        managedContent(context) && can(context, 'configure')
-          ? html`${button('Redirects', { href: `${context.basePath}/knowledge/_redirects`, glyph: 'external' })}${button(
-              'Import',
-              { href: `${context.basePath}/knowledge/_import`, glyph: 'download' },
-            )}`
-          : null
-      }${
-        can(context, 'content')
-          ? button('New article', {
-              href: `${context.basePath}/knowledge/new`,
-              glyph: 'plus',
-              tone: 'primary',
-            })
-          : null
-      }`,
     },
   );
 }
@@ -391,7 +466,7 @@ async function articleScreen(
         unhelpful: Number(row?.unhelpful ?? 0),
       },
       {
-        bodyHtml: renderMarkdown(article.body).html,
+        bodyHtml: markTemplateSlots(renderMarkdown(article.body).html),
         history: {
           versions,
           comparison,
@@ -423,11 +498,102 @@ async function newScreen(
     status: 'draft',
     body: '',
   };
-  const gap = await gapContext(config.db, (url.searchParams.get('gap') ?? '').slice(0, 80));
+  const gapId = (url.searchParams.get('gap') ?? '').slice(0, 80);
+  const gap = await gapContext(config.db, gapId);
+
+  // From template: the template's article, with the product's name in it. A
+  // gap's question stays the title, since it is the words people search for.
+  const template = getArticleTemplate(url.searchParams.get('template') ?? '');
+  let intro: ReturnType<typeof notice> | null = null;
+  if (template) {
+    const settings = await new SettingsStore(config.db).get();
+    const filled = fillArticleTemplate(template, { name: settings.product.name });
+    state.title = state.title || filled.title;
+    state.description = filled.description;
+    state.collection = state.collection || filled.collection;
+    state.body = filled.body;
+    intro = notice('info', templateIntro(context, template.name, filled.body, gapId));
+  }
+
+  const templates = `${context.basePath}/knowledge/_templates${gapId ? `?gap=${encodeURIComponent(gapId)}` : ''}`;
   return page(
     context,
     'New article',
-    editorPage(context, await editorView(config, context, state, { gap })),
+    editorPage(
+      context,
+      // A template's words are not saved yet: leaving asks first, as any edit does.
+      await editorView(config, context, state, { gap, intro, unsaved: Boolean(template) }),
+    ),
+    200,
+    {
+      actions: can(context, 'content')
+        ? button(template ? 'Choose another template' : 'From template', {
+            href: templates,
+            glyph: 'book-open',
+          })
+        : null,
+    },
+  );
+}
+
+/** What the editor says first about an article started from a template. */
+function templateIntro(context: DashboardContext, name: string, body: string, gapId: string) {
+  const { todos, links } = templateSlots(body);
+  const left: string[] = [];
+  if (todos > 0) {
+    left.push(`fill in the ${todos} [TODO: …] ${todos === 1 ? 'placeholder' : 'placeholders'}`);
+  }
+  if (links > 0) {
+    left.push(`point the ${links} ${links === 1 ? 'link' : 'links'} marked # at your own articles`);
+  }
+  const back = `${context.basePath}/knowledge/_templates${gapId ? `?gap=${encodeURIComponent(gapId)}` : ''}`;
+  return html`Started from the <b>${name}</b> template. Nothing is saved yet.${
+    left.length > 0
+      ? html` Before you publish, ${left.join(' and ')}: the preview highlights them.`
+      : null
+  } <a href="${back}">Choose another template</a>.`;
+}
+
+/** GET `/knowledge/_templates`: the template library (pages/templates.ts). */
+async function templatesScreen(
+  config: DashboardConfig,
+  context: DashboardContext,
+  url: URL,
+): Promise<Response> {
+  const q = (url.searchParams.get('q') ?? '').trim().slice(0, 100);
+  const asked = url.searchParams.get('category') ?? '';
+  const category = (ARTICLE_TEMPLATE_CATEGORIES as readonly string[]).includes(asked)
+    ? (asked as ArticleTemplateCategory)
+    : null;
+  const gap = (url.searchParams.get('gap') ?? '').slice(0, 80) || null;
+  const matches = searchArticleTemplates(q, category);
+  // The one asked for, even when the search no longer lists it, so a link to it always works.
+  const selected = getArticleTemplate(url.searchParams.get('t') ?? '') ?? matches[0] ?? null;
+  const settings = await new SettingsStore(config.db).get();
+  const back = `${context.basePath}/knowledge/new${gap ? `?gap=${encodeURIComponent(gap)}` : ''}`;
+  return page(
+    context,
+    'Article templates',
+    templatesPage(context, {
+      all: ARTICLE_TEMPLATES,
+      matches,
+      selected,
+      q,
+      category,
+      productName: settings.product.name,
+      gap,
+    }),
+    200,
+    {
+      subtitle: 'Start a new article from a ready, well-structured one.',
+      actions: html`${button('Blank article', { href: back, glyph: 'article' })}${button(
+        'All articles',
+        {
+          href: `${context.basePath}/knowledge`,
+          glyph: 'back',
+        },
+      )}`,
+    },
   );
 }
 
@@ -518,7 +684,7 @@ async function preview(
   const rendered = renderMarkdown(
     rewriteMediaUrls(body.markdown, path, mediaPaths(config, context)),
   );
-  return json({ html: rendered.html, headings: rendered.headings });
+  return json({ html: markTemplateSlots(rendered.html), headings: rendered.headings });
 }
 
 /* -------------------------------------------------------------- plumbing */
@@ -535,9 +701,11 @@ async function editorView(
   return {
     state,
     collections,
-    previewHtml: renderMarkdown(
-      rewriteMediaUrls(state.body, path ?? 'article/untitled.md', mediaPaths(config, context)),
-    ).html,
+    previewHtml: markTemplateSlots(
+      renderMarkdown(
+        rewriteMediaUrls(state.body, path ?? 'article/untitled.md', mediaPaths(config, context)),
+      ).html,
+    ),
     canSave: Boolean(articleWriter(config.writeArticle, config.content)),
     canUpload: dashboardAssetStore(config) !== null,
     docsDir: config.docsDir ?? 'docs',

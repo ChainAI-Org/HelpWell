@@ -5,6 +5,12 @@
  * cursor was, so the preview shows it at once. Without JavaScript the button
  * is not drawn and nothing changes: an image is referenced by its path or
  * address, as before.
+ *
+ * A host may draw a rich editor in place of the Markdown box. It keeps the
+ * box's value as the article's Markdown and sets `helpwellEditor` on it:
+ * `{ element, insert(markdown, point) }`. Images then go into that editor,
+ * at the drop point when there is one, and paste and drop work on it the same
+ * way; the editor can open the annotator with `form.helpwellAnnotate(src, alt)`.
  */
 
 /** The article editor (pages/knowledge.ts), when the form has `data-upload`. */
@@ -36,7 +42,9 @@ export const ARTICLE_IMAGES_JS = `
 
   function say(text) { if (status) status.textContent = text; }
 
-  function insert(text) {
+  function rich() { return body.helpwellEditor || null; }
+  function insert(text, point) {
+    if (rich()) { rich().insert(text, point); return; }
     var start = body.selectionStart || 0;
     var end = body.selectionEnd || start;
     var before = body.value.slice(0, start);
@@ -60,7 +68,7 @@ export const ARTICLE_IMAGES_JS = `
     return shot ? markdown.replace(/\\)$/, ' "Annotated copy of _screenshots/' + shot + '.png")') : markdown;
   }
 
-  function upload(file, shot) {
+  function upload(file, shot, point) {
     if (!file || !/^image\\//.test(file.type || 'image/')) return;
     var data = new FormData();
     data.append('file', file, file.name || 'image');
@@ -77,7 +85,7 @@ export const ARTICLE_IMAGES_JS = `
         });
       })
       .then(function (result) {
-        insert(titled(result.markdown, shot));
+        insert(titled(result.markdown, shot), point);
         pending--;
         busy();
         say(pending > 0 ? 'Uploading…' : 'Added. It is saved with the article when you save.');
@@ -101,26 +109,43 @@ export const ARTICLE_IMAGES_JS = `
     return out;
   }
 
-  body.addEventListener('paste', function (event) {
+  // Caught on the way down, so a rich editor never handles the file itself.
+  function zone(event) {
+    var editor = rich();
+    var target = event.target;
+    if (target === body || (target && target.closest && target.closest('textarea') === body)) return body;
+    return editor && editor.element && editor.element.contains(target) ? editor.element : null;
+  }
+  form.addEventListener('paste', function (event) {
+    if (!zone(event)) return;
     var files = images(event.clipboardData && event.clipboardData.items);
     if (files.length === 0) return;
     event.preventDefault();
+    event.stopPropagation();
     files.forEach(function (file) { upload(file); });
-  });
-  body.addEventListener('dragover', function (event) {
-    if (event.dataTransfer && Array.prototype.indexOf.call(event.dataTransfer.types || [], 'Files') !== -1) {
+  }, true);
+  form.addEventListener('dragover', function (event) {
+    var into = zone(event);
+    if (into && event.dataTransfer && Array.prototype.indexOf.call(event.dataTransfer.types || [], 'Files') !== -1) {
       event.preventDefault();
-      body.classList.add('db-drop');
+      into.classList.add('db-drop');
     }
-  });
-  body.addEventListener('dragleave', function () { body.classList.remove('db-drop'); });
-  body.addEventListener('drop', function (event) {
-    body.classList.remove('db-drop');
+  }, true);
+  form.addEventListener('dragleave', function (event) {
+    var into = zone(event);
+    if (into) into.classList.remove('db-drop');
+  }, true);
+  form.addEventListener('drop', function (event) {
+    var into = zone(event);
+    if (!into) return;
+    into.classList.remove('db-drop');
     var files = images(event.dataTransfer && event.dataTransfer.files);
     if (files.length === 0) return;
     event.preventDefault();
-    files.forEach(function (file) { upload(file); });
-  });
+    event.stopPropagation();
+    var point = { left: event.clientX, top: event.clientY };
+    files.forEach(function (file) { upload(file, null, point); });
+  }, true);
   if (picker) {
     picker.addEventListener('change', function () {
       images(picker.files).forEach(function (file) { upload(file); });
@@ -145,6 +170,7 @@ export const ARTICLE_IMAGES_JS = `
       toast: say
     });
   }
+  form.helpwellAnnotate = function (src, alt) { annotate(src, alt); };
   if (annotatePicker) annotatePicker.addEventListener('change', function () {
     var file = images(annotatePicker.files)[0];
     annotatePicker.value = '';

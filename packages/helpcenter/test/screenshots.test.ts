@@ -14,7 +14,12 @@ import { readKnowledgeBase } from '@helpwell/core/content';
 import type { Db } from '@helpwell/core/db';
 import { indexArticles, indexCollections } from '@helpwell/core/search';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createHelpCenter, renderMarkdown, VIDEO_EMBED_ORIGINS } from '../src/index.js';
+import {
+  createHelpCenter,
+  type DraftArticle,
+  renderMarkdown,
+  VIDEO_EMBED_ORIGINS,
+} from '../src/index.js';
 import { freshDb } from './helpers/db.js';
 
 const ORIGIN = 'https://acme.test';
@@ -111,6 +116,61 @@ async function fetchImage(handler: (r: Request) => Promise<Response>, src: strin
   const response = await handler(new Request(`${ORIGIN}${src}`));
   return { response, bytes: Buffer.from(await response.arrayBuffer()) };
 }
+
+describe('an unpublished article the host shows for review', () => {
+  const drafts = new WeakMap<Request, DraftArticle>();
+  const reviewing = () =>
+    createHelpCenter({
+      db,
+      basePath: '/help',
+      origin: ORIGIN,
+      apiPath: '/api/helpwell',
+      media: { docs: join(dir, 'docs') },
+      draftArticle: (request) => drafts.get(request),
+    });
+
+  it('is its page as readers will see it, never cached or indexed', async () => {
+    const request = new Request(`${ORIGIN}/help/getting-started/invite-your-team`);
+    drafts.set(request, {
+      path: 'getting-started/invite-your-team.md',
+      markdown:
+        '---\ntitle: Invite your team\ndescription: Add teammates.\n---\n\n# Invite your team\n\nOpen **Team**.\n\n![Team](../_screenshots/dashboard.png)\n',
+    });
+    const response = await reviewing()(request);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.get('x-robots-tag')).toBe('noindex');
+    const page = await response.text();
+    expect(page).toContain('Invite your team');
+    expect(page).toContain('<strong>Team</strong>');
+    expect(page).toContain('<img src="/help/_screenshots/dashboard.png"');
+    expect(page).toContain('noindex');
+    // The title is drawn once, above the body.
+    expect(page.match(/<h1[^>]*>Invite your team<\/h1>/g)).toHaveLength(1);
+  });
+
+  it('names a collection that is not published yet as the host gives it', async () => {
+    const request = new Request(`${ORIGIN}/help/team-and-roles/remove-a-teammate`);
+    drafts.set(request, {
+      path: 'team-and-roles/remove-a-teammate.md',
+      markdown: '---\ntitle: Remove a teammate\n---\n\nOpen **Team**.\n',
+      collectionTitle: 'Team and roles',
+    });
+    const page = await (await reviewing()(request)).text();
+    expect(page).toContain('Team and roles');
+    expect(page).not.toContain('>team-and-roles<');
+  });
+
+  it('is not shown without the host, and the published article is unchanged', async () => {
+    const missing = await reviewing()(
+      new Request(`${ORIGIN}/help/getting-started/invite-your-team`),
+    );
+    expect(missing.status).toBe(404);
+    const published = await reviewing()(new Request(`${ORIGIN}/help/getting-started/welcome`));
+    expect(await published.text()).toContain('This is your dashboard.');
+    expect(published.headers.get('x-robots-tag')).toBeNull();
+  });
+});
 
 describe('a screenshot referenced from an article', () => {
   it('loads on the help centre page, from the help centre', async () => {

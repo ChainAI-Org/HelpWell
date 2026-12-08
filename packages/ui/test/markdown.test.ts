@@ -90,6 +90,15 @@ describe('inline passes', () => {
   it('renders strong and em', () => {
     expect(render('a **b** *c* _d_')).toBe('<p>a <strong>b</strong> <em>c</em> <em>d</em></p>');
   });
+
+  it('renders a reply’s nested marks, underline and strikethrough, and leaves look-alikes alone', () => {
+    expect(render('**_a_** ++b++ ~~c~~ ++~~**d**~~++')).toBe(
+      '<p><strong><em>a</em></strong> <u>b</u> <s>c</s> <u><s><strong>d</strong></s></u></p>',
+    );
+    expect(render('5 * 3 * 2, C++ and C++, snake_case_name')).toBe(
+      '<p>5 * 3 * 2, C++ and C++, snake_case_name</p>',
+    );
+  });
 });
 
 describe('headings', () => {
@@ -243,5 +252,29 @@ describe('numbered steps with images between them', () => {
 
   it('still ends the list at an ordinary paragraph', () => {
     expect(render('1. One\n\nAfter')).toBe('<ol><li>One</li></ol>\n<p>After</p>');
+  });
+});
+
+describe('image titles', () => {
+  const titled = '![Billing](../_media/a.png "Annotated copy of _screenshots/billing.png")';
+
+  it('draws an image that has a title, without showing the title to readers', () => {
+    const html = render(`Open it.\n\n${titled}`);
+    expect(html).toContain('<img src="../_media/a.png" alt="Billing" loading="lazy">');
+    expect(html).not.toContain('Annotated copy');
+  });
+
+  it('keeps the title for an editor that asks for it', () => {
+    expect(renderMarkdown(titled, { imageTitles: true }).html).toContain(
+      'data-title="Annotated copy of _screenshots/billing.png"',
+    );
+    // The option lasts one call only.
+    expect(render(titled)).not.toContain('data-title');
+  });
+
+  it('keeps a titled image inside a numbered step', () => {
+    expect(render(`1. Open Billing\n\n   ${titled}\n2. Export`)).toBe(
+      '<ol><li>Open Billing<p><img src="../_media/a.png" alt="Billing" loading="lazy"></p></li><li>Export</li></ol>',
+    );
   });
 });

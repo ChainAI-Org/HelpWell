@@ -22,6 +22,7 @@ import {
   markdownBlockStyles,
   safeCssColor,
   safeFontFamily,
+  type WebFontFamily,
 } from '@helpwell/ui';
 
 export interface HelpCenterStyleOptions {
@@ -34,6 +35,8 @@ export interface HelpCenterStyleOptions {
   background?: string;
   /** Where the self-hosted fonts are served, e.g. "/help/_fonts". Null or absent: none declared. */
   fontsPath?: string | null;
+  /** The families to declare from `fontsPath`. Default: the core two. */
+  fontFamilies?: readonly WebFontFamily[];
 }
 
 const DEFAULT_ACCENT = '#7A3BEB';
@@ -47,7 +50,7 @@ export function helpCenterStyles(options: HelpCenterStyleOptions): string {
   const radius = Number.isFinite(options.radius) ? Math.max(0, Math.round(options.radius)) : 24;
 
   return `
-${options.fontsPath != null ? fontFaceCss(options.fontsPath) : ''}
+${options.fontsPath != null ? fontFaceCss(options.fontsPath, options.fontFamilies ? { families: options.fontFamilies } : {}) : ''}
 ${cssVariables(':root')}
 
 :root {
@@ -449,6 +452,8 @@ img.hc-avatar { border-radius: 999px; object-fit: cover; }
 .hc-body h4:hover .hc-anchor,
 .hc-anchor:focus { opacity: 1; }
 .hc-body img, .hc-body video { max-width: 100%; height: auto; }
+/* A large or high-resolution screenshot is shown at a reading size, never stretched or cropped. */
+.hc-body img { display: block; width: auto; max-width: min(100%, 560px); max-height: 420px; margin-inline: auto; object-fit: contain; }
 
 /* Callouts, steps, tabs, accordions and video: the renderer's blocks. */
 ${markdownBlockStyles('.hc-body')}

@@ -34,6 +34,14 @@ describe('rewriting relative paths at index time', () => {
     );
   });
 
+  it('rewrites an image that has a title and keeps the title', () => {
+    expect(
+      rewrite('![Billing](../_media/a.png "Annotated copy of _screenshots/billing.png")'),
+    ).toBe(
+      '![Billing](/api/helpwell/media/_media/a.png "Annotated copy of _screenshots/billing.png")',
+    );
+  });
+
   it('serves an image beside the article from the media route', () => {
     expect(rewrite('![x](./img/step-1.png) and ![y](diagram.svg)')).toBe(
       '![x](/api/helpwell/media/getting-started/img/step-1.png) and ![y](/api/helpwell/media/getting-started/diagram.svg)',
