@@ -65,7 +65,13 @@ the **More** menu.
 - **From a conversation.** A conversation's side panel has **Create issue**,
   filled in from what the customer said, and a field to add it to an issue
   that exists by its ID.
-- **The board.** Switch to **Board** to drag cards between statuses.
+- **The board.** Switch to **Board** to drag cards between statuses. It fills
+  the window, and each column is tinted by its status color. Whoever can
+  change settings shapes the columns right there: click a name to rename it,
+  click its dot to recolor it, drag a column by its header to move it, and use
+  its three-dot menu to move, count it as open or closed, or delete it (its
+  issues move to the first status of the same kind). **Add column** adds one
+  at the end of the open columns.
 
 <img src="../readme/issues-board.webp" alt="The Issues board: cards in To review, Planned, In progress and Waiting on release columns" width="100%">
 

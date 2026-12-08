@@ -3,6 +3,10 @@
  * - a row opens its issue's panel when clicked anywhere but its checkbox;
  * - ticking rows shows the bulk bar (Combine into sub-issues, status, assign, merge);
  * - on the board, a card dragged to another column moves to that status;
+ * - the board reaches the bottom of the window, and whoever sets up Issues
+ *   renames a column by clicking its name, recolors it from its dot, drags it
+ *   by its header to a new place, and adds, moves, closes or deletes columns
+ *   from its three-dot menu (all through the Statuses form);
  * - a date or estimate saves when it changes;
  * - typing # in a description (or an issue ID box) lists matching issues, and
  *   picking one writes its ID, e.g. #ACME-12;
@@ -132,8 +136,13 @@ export const ISSUES_JS = `
   document.querySelectorAll('.is-more, .is-addsub').forEach(function (details) {
     details.addEventListener('toggle', function () { place(details); });
   });
+  // On scroll an open menu follows its button, and closes once the button is out of sight.
   document.addEventListener('scroll', function () {
-    document.querySelectorAll('.is-more[open], .is-addsub[open]').forEach(function (menu) { menu.open = false; });
+    document.querySelectorAll('.is-more[open], .is-addsub[open]').forEach(function (menu) {
+      var at = menu.querySelector('summary').getBoundingClientRect();
+      if (at.bottom < 0 || at.top > window.innerHeight || at.right < 0 || at.left > window.innerWidth) menu.open = false;
+      else place(menu);
+    });
   }, true);
 
   // A menu closes when you click anywhere else.
@@ -406,5 +415,195 @@ export const ISSUES_JS = `
   document.addEventListener('focusout', function (event) {
     if (event.target.matches && event.target.matches('[data-issue-mentions]')) setTimeout(closeMenu, 150);
   });
+  // The board reaches the bottom of the window, so its scrollbar sits there.
+  var board = document.querySelector('.is-board');
+  if (board) board.style.setProperty('--board-top', Math.round(board.getBoundingClientRect().top + window.scrollY) + 'px');
+
+  // Columns are the statuses: whoever sets up Issues renames, recolors, moves,
+  // adds and deletes them right on the board, through the Statuses form.
+  var colForm = document.getElementById('is-cols');
+  if (board && colForm && board.getAttribute('data-columns')) {
+    var statuses = JSON.parse(board.getAttribute('data-columns'));
+    var counts = JSON.parse(board.getAttribute('data-counts') || '{}');
+    var at = function (id) { for (var i = 0; i < statuses.length; i++) if (statuses[i].id === id) return i; return -1; };
+    var shownIds = function () {
+      return Array.prototype.map.call(board.querySelectorAll('.is-col[data-status]'), function (col) { return col.getAttribute('data-status'); });
+    };
+    var save = function () {
+      colForm.querySelectorAll('[data-col-field]').forEach(function (input) { input.remove(); });
+      var add = function (name, value) {
+        var input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = name;
+        input.value = value == null ? '' : String(value);
+        input.setAttribute('data-col-field', '');
+        colForm.appendChild(input);
+      };
+      statuses.forEach(function (s, i) {
+        add('id', s.id); add('name', s.name); add('color', s.color);
+        add('roadmapStage', s.roadmapStage); add('githubStatus', s.githubStatus);
+        if (s.closed) add('closed', i);
+      });
+      colForm.submit();
+    };
+    var columnOf = function (el) { var col = el.closest('.is-col'); return col && col.getAttribute('data-status'); };
+
+    // Rename in place: Enter or clicking away saves, Escape leaves it as it was.
+    var rename = function (id) {
+      var col = board.querySelector('.is-col[data-status="' + id + '"]');
+      var label = col && col.querySelector('[data-col-name]');
+      var status = statuses[at(id)];
+      if (!label || !status) return;
+      var head = label.closest('.is-col__head');
+      var input = document.createElement('input');
+      input.className = 'is-col__name';
+      input.value = status.name;
+      input.maxLength = 40;
+      input.spellcheck = false;
+      input.setAttribute('aria-label', 'Column name');
+      head.draggable = false;
+      label.replaceWith(input);
+      input.select();
+      var left = false;
+      var done = function (keep) {
+        if (left) return;
+        left = true;
+        head.draggable = true;
+        var name = input.value.trim();
+        if (!keep || !name || name === status.name) { input.replaceWith(label); return; }
+        status.name = name;
+        save();
+      };
+      input.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') { event.preventDefault(); done(true); }
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); done(false); }
+      });
+      input.addEventListener('blur', function () { done(true); });
+    };
+    board.addEventListener('click', function (event) {
+      var t = event.target;
+      if (!t.closest) return;
+      var name = t.closest('[data-col-name]');
+      if (name) { rename(columnOf(name)); return; }
+      var dot = t.closest('[data-col-open]');
+      if (dot) {
+        event.stopPropagation();
+        var menu = dot.closest('.is-col__head').querySelector('.is-colmenu');
+        menu.open = !menu.open;
+        return;
+      }
+      var color = t.closest('[data-col-color]');
+      if (color) { statuses[at(columnOf(color))].color = color.getAttribute('data-col-color'); save(); return; }
+      if (t.closest('[data-col-add]')) {
+        var label = 'New column';
+        var taken = function (n) { return statuses.some(function (s) { return s.name.toLowerCase() === n.toLowerCase(); }); };
+        for (var n = 2; taken(label); n++) label = 'New column ' + n;
+        var firstClosed = -1;
+        for (var k = 0; k < statuses.length; k++) if (statuses[k].closed) { firstClosed = k; break; }
+        statuses.splice(firstClosed < 0 ? statuses.length : firstClosed, 0, { id: '', name: label, color: 'blue', closed: false, roadmapStage: null, githubStatus: null });
+        try { sessionStorage.setItem('hw-col-rename', label); } catch (e) {}
+        save();
+        return;
+      }
+      var act = t.closest('[data-col-act]');
+      if (!act) return;
+      var id = columnOf(act);
+      var i = at(id);
+      var what = act.getAttribute('data-col-act');
+      if (what === 'rename') { act.closest('.is-colmenu').open = false; setTimeout(function () { rename(id); }, 0); return; }
+      if (what === 'closed') { statuses[i].closed = !statuses[i].closed; save(); return; }
+      if (what === 'delete') {
+        var rest = statuses.filter(function (s) { return s.id !== id; });
+        var to = rest.filter(function (s) { return s.closed === statuses[i].closed; })[0] || rest[0];
+        if (!act.classList.contains('is-armed')) {
+          // A second click deletes: say first where its issues go.
+          event.stopPropagation();
+          act.classList.add('is-armed');
+          var n = counts[id] || 0;
+          act.querySelector('strong').textContent = n
+            ? 'Delete, and move ' + n + (n === 1 ? ' issue' : ' issues') + ' to ' + (to ? to.name : 'the first status')
+            : 'Click again to delete';
+          return;
+        }
+        statuses = rest;
+        save();
+        return;
+      }
+      if (what === 'left' || what === 'right') {
+        var shown = shownIds();
+        var next = shown[shown.indexOf(id) + (what === 'left' ? -1 : 1)];
+        if (!next) return;
+        var moved = statuses.splice(i, 1)[0];
+        var j = at(next);
+        statuses.splice(what === 'left' ? j : j + 1, 0, moved);
+        save();
+      }
+    });
+    board.addEventListener('keydown', function (event) {
+      var name = event.target.closest && event.target.closest('strong[data-col-name]');
+      if (name && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); rename(columnOf(name)); }
+    });
+    try {
+      var fresh = sessionStorage.getItem('hw-col-rename');
+      if (fresh) {
+        sessionStorage.removeItem('hw-col-rename');
+        var added = statuses.filter(function (s) { return s.name === fresh; })[0];
+        if (added) {
+          var addedCol = board.querySelector('.is-col[data-status="' + added.id + '"]');
+          if (addedCol) addedCol.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+          rename(added.id);
+        }
+      }
+    } catch (e) {}
+
+    // Drag a column by its header to a new place.
+    var movingCol = null;
+    var clearCols = function () {
+      board.querySelectorAll('.is-col--before, .is-col--after').forEach(function (el) { el.classList.remove('is-col--before', 'is-col--after'); });
+    };
+    board.addEventListener('dragstart', function (event) {
+      var head = event.target.closest && event.target.closest('[data-col-drag]');
+      if (!head || event.target.closest('[data-issue]')) return;
+      var col = head.closest('.is-col');
+      movingCol = head.getAttribute('data-col-drag');
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('application/x-helpwell-column', movingCol);
+      if (event.dataTransfer.setDragImage) event.dataTransfer.setDragImage(col, 24, 18);
+      setTimeout(function () { col.classList.add('is-col--moving'); }, 0);
+    });
+    board.addEventListener('dragend', function () {
+      movingCol = null;
+      board.querySelectorAll('.is-col--moving').forEach(function (el) { el.classList.remove('is-col--moving'); });
+      clearCols();
+    });
+    var side = function (col, event) {
+      var box = col.getBoundingClientRect();
+      return event.clientX < box.left + box.width / 2 ? 'before' : 'after';
+    };
+    board.addEventListener('dragover', function (event) {
+      if (!movingCol) return;
+      var col = event.target.closest && event.target.closest('.is-col[data-status]');
+      if (!col || col.getAttribute('data-status') === movingCol) return;
+      event.preventDefault();
+      var where = 'is-col--' + side(col, event);
+      if (col.classList.contains(where)) return;
+      clearCols();
+      col.classList.add(where);
+    });
+    board.addEventListener('drop', function (event) {
+      if (!movingCol) return;
+      var col = event.target.closest && event.target.closest('.is-col[data-status]');
+      if (!col || col.getAttribute('data-status') === movingCol) return;
+      event.preventDefault();
+      event.stopPropagation();
+      var where = side(col, event);
+      clearCols();
+      var moved = statuses.splice(at(movingCol), 1)[0];
+      var j = at(col.getAttribute('data-status'));
+      statuses.splice(where === 'after' ? j + 1 : j, 0, moved);
+      movingCol = null;
+      save();
+    });
+  }
 })();
 `;

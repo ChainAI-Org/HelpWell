@@ -265,8 +265,34 @@ function list(context: DashboardContext, data: IssuesPageData): RawHtml {
   }
 }
 
+function columnHead(status: IssueStatus, count: number, shown: IssueStatus[]): RawHtml {
+  const at = shown.findIndex((s) => s.id === status.id);
+  const item = (act: string, glyph: RawHtml, label: string, off = false) =>
+    off
+      ? null
+      : html`<button type="button" class="is-menu__item is-colmenu__item" role="menuitem" data-col-act="${act}">${glyph}<span class="is-menu__text"><strong>${label}</strong></span></button>`;
+  return html`<header class="is-col__head is-col__head--edit" draggable="true" data-col-drag="${status.id}">
+    <button type="button" class="is-col__dot" data-col-open aria-label="Color of ${status.name}"><i class="is-dot is-dot--${status.color}"></i></button>
+    <strong class="is-col__name" data-col-name tabindex="0" role="button" aria-label="Rename ${status.name}">${status.name}</strong>
+    <span class="is-col__count">${String(count)}</span>
+    <details class="is-more is-colmenu">
+      <summary class="is-col__more" aria-label="Options for ${status.name}">${raw(icon('more', 15))}</summary>
+      <div class="is-pop is-menu" role="menu">
+        <div class="is-colmenu__label">Color</div>
+        <div class="is-colors">${join(COLORS.map((c) => html`<button type="button" data-col-color="${c}" aria-label="${c[0]!.toUpperCase() + c.slice(1)}"${c === status.color ? raw(' class="is-on" aria-pressed="true"') : null}><i class="is-dot is-dot--${c}"></i></button>`))}</div>
+        ${item('rename', raw(icon('article', 16)), 'Rename')}
+        ${item('left', raw(icon('back', 16)), 'Move left', at <= 0)}
+        ${item('right', html`<span class="is-flip">${raw(icon('back', 16))}</span>`, 'Move right', at < 0 || at === shown.length - 1)}
+        ${item('closed', raw(icon('check', 16)), status.closed ? 'Count as open' : 'Count as closed')}
+        ${item('delete', raw(icon('trash', 16)), 'Delete column')}
+      </div>
+    </details>
+  </header>`;
+}
+
 function board(context: DashboardContext, data: IssuesPageData): RawHtml {
   const edit = can(context, 'content');
+  const columns = can(context, 'configure');
   const shown =
     data.filters.status === 'open'
       ? data.statuses.filter((s) => !s.closed)
@@ -275,12 +301,17 @@ function board(context: DashboardContext, data: IssuesPageData): RawHtml {
         : data.filters.status === 'all'
           ? data.statuses
           : data.statuses.filter((s) => s.id === data.filters.status);
-  return html`<div class="is-board" style="--is-cols:${String(Math.max(shown.length, 1))}">
+  const back = issuesHref(context, data.filters);
+  return html`<div class="is-board" style="--is-cols:${String(Math.max(shown.length, 1))}"${
+    columns
+      ? html` data-columns="${JSON.stringify(data.statuses.map(({ id, name, color, closed, roadmapStage, githubStatus }) => ({ id, name, color, closed, roadmapStage, githubStatus })))}" data-counts="${JSON.stringify(Object.fromEntries(data.statuses.map((st) => [st.id, data.issues.filter((i) => i.statusId === st.id).length])))}"`
+      : null
+  }>
   ${join(
     shown.map((status) => {
       const cards = data.issues.filter((i) => i.statusId === status.id);
-      return html`<section class="is-col" data-status="${status.id}"${edit ? raw(' data-drop') : null} aria-label="${status.name}">
-    <header class="is-col__head">${statusChip(status)}<span class="is-col__count">${String(cards.length)}</span></header>
+      return html`<section class="is-col" data-color="${status.color}" data-status="${status.id}"${edit ? raw(' data-drop') : null} aria-label="${status.name}">
+    ${columns ? columnHead(status, cards.length, shown) : html`<header class="is-col__head">${statusChip(status)}<span class="is-col__count">${String(cards.length)}</span></header>`}
     <div class="is-col__cards">
     ${
       cards.length
@@ -301,7 +332,9 @@ function board(context: DashboardContext, data: IssuesPageData): RawHtml {
   </section>`;
     }),
   )}
+  ${columns && data.statuses.length < 20 ? html`<button type="button" class="is-col-add" data-col-add>${raw(icon('plus', 14))}<span>Add column</span></button>` : null}
 </div>
+${columns ? html`<form id="is-cols" method="post" action="${context.basePath}/issues/settings/statuses" hidden><input type="hidden" name="back" value="${back}"></form>` : null}
 <form id="is-move" method="post" action="${context.basePath}/issues/move" hidden><input type="hidden" name="id"><input type="hidden" name="statusId"></form>`;
 }
 

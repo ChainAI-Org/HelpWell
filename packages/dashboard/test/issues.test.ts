@@ -5,6 +5,7 @@
  */
 
 import type { Db } from '@helpwell/core/db';
+import { listIssueStatuses } from '@helpwell/core/repos';
 import { SettingsStore } from '@helpwell/core/settings';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createDashboard, type DashboardHandler } from '../src/index.js';
@@ -119,6 +120,44 @@ describe('Issues screens', () => {
     expect(after).toContain('0 of 1 done');
     expect(after).toContain('Card declined twice');
     expect(other).toBeTruthy();
+  });
+
+  it('edits board columns in place and comes back to the board', async () => {
+    await request('/issues/new', { title: 'Export spins forever', kind: 'bug' });
+    const board = await page('/issues?view=board');
+    expect(board).toContain('data-col-name');
+    expect(board).toContain('Add column');
+    expect(board).toContain('id="is-cols"');
+    const before = await listIssueStatuses(db);
+    const fields: Record<string, string[]> = { id: [], name: [], color: [], closed: [] };
+    // Rename and recolor the first column, and move the last open one to the front.
+    const open = before.filter((s) => !s.closed);
+    const order = [open.at(-1)!, ...before.filter((s) => s !== open.at(-1))];
+    order.forEach((s, i) => {
+      fields.id!.push(s.id);
+      fields.name!.push(s.id === before[0]!.id ? 'Inbox' : s.name);
+      fields.color!.push(s.id === before[0]!.id ? 'teal' : s.color);
+      if (s.closed) fields.closed!.push(String(i));
+    });
+    const saved = await request('/issues/settings/statuses', {
+      ...fields,
+      back: `${BASE}/issues?view=board`,
+    });
+    expect(saved.status).toBe(303);
+    expect(saved.headers.get('location')).toBe(`${BASE}/issues?view=board&notice=columns`);
+    const after = await listIssueStatuses(db);
+    expect(after[0]!.id).toBe(open.at(-1)!.id);
+    expect(after.find((s) => s.id === before[0]!.id)).toMatchObject({
+      name: 'Inbox',
+      color: 'teal',
+    });
+    expect(await page('/issues?view=board&notice=columns')).toContain('Board saved.');
+    // Somewhere else to go back to is refused: it goes to settings.
+    const elsewhere = await request('/issues/settings/statuses', {
+      ...fields,
+      back: 'https://evil.example/',
+    });
+    expect(elsewhere.headers.get('location')).toContain('/issues/settings?notice=statuses');
   });
 
   it('keeps people with their GitHub usernames and assigns to them', async () => {

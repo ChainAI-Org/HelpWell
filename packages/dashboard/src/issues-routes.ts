@@ -116,6 +116,7 @@ const NOTICES: Record<string, string> = {
   updated: 'Saved.',
   attached: 'Added to the issue.',
   statuses: 'Statuses saved.',
+  columns: 'Board saved.',
   people: 'Saved.',
   project: 'Project connected.',
   disconnected: 'Project disconnected.',
@@ -340,7 +341,10 @@ export async function issuesPost(
 
   /* ------------------------------------------------------------- settings */
   if (rest[0] === 'settings') {
-    const back = `${base}/settings`;
+    // The board edits its columns through the same form, and goes back to the board.
+    const board = value('back');
+    const fromBoard = board === base || board.startsWith(`${base}?`);
+    const back = fromBoard ? board : `${base}/settings`;
     if (!can(context, 'configure')) return redirect(back);
     try {
       if (rest[1] === 'statuses') {
@@ -381,6 +385,12 @@ export async function issuesPost(
           else list.splice(at, 0, entry);
         }
         await saveIssueStatuses(db, list);
+        if (fromBoard) {
+          const url = new URL(back, 'http://x');
+          url.searchParams.set('notice', 'columns');
+          url.searchParams.delete('error');
+          return redirect(`${url.pathname}${url.search}`);
+        }
         return redirect(`${back}?notice=statuses#statuses`);
       }
       if (rest[1] === 'people') {
