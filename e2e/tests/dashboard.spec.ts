@@ -94,7 +94,9 @@ test('a setting changed on its screen is saved, and secrets only say whether the
 
   await page.goto(`${DASHBOARD_PATH}/settings?tab=agent`);
   // The bot check is folded to one line that says what is set; it opens in place.
-  const botCheck = page.locator('details.wg-advanced', { hasText: 'Bot check' }).locator('> summary');
+  const botCheck = page
+    .locator('details.wg-advanced', { hasText: 'Bot check' })
+    .locator('> summary');
   await expect(botCheck).toContainText('Off');
   await botCheck.click();
   const siteKey = page.locator('[data-patch="agent.abuse.turnstileSiteKey"]');
