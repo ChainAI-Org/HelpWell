@@ -38,6 +38,7 @@ import {
   textInput,
   toggle,
 } from '../components.js';
+import { ESTIMATE_UNITS, parseEstimate } from '../estimate.js';
 import { can, type DashboardContext } from '../layout.js';
 
 export interface IssueFilters {
@@ -67,6 +68,12 @@ export function issuesHref(
   if (filters.notice) params.set('notice', filters.notice);
   const query = params.toString();
   return `${context.basePath}/issues${query ? `?${query}` : ''}`;
+}
+
+/** The estimate as a number and a unit; saved as text like "3 days". */
+function estimateInputs(estimate: string | null | undefined, placeholder: string): RawHtml {
+  const { amount, unit } = parseEstimate(estimate);
+  return html`<input class="db-input is-estimate__amount" name="estimateAmount" type="number" min="0" step="any" inputmode="decimal" value="${amount}" placeholder="${placeholder}" aria-label="Estimate"><select class="db-input is-estimate__unit" name="estimateUnit" aria-label="Estimate unit">${join(ESTIMATE_UNITS.map((u) => html`<option value="${u.id}"${u.id === unit ? raw(' selected') : null}>${u.many[0]!.toUpperCase() + u.many.slice(1)}</option>`))}</select>`;
 }
 
 function statusChip(status: IssueStatus): RawHtml {
@@ -399,7 +406,7 @@ export function descriptionHtml(
 }
 
 /**
- * What "Send to coding agent" copies: where to read the issue (the MCP server's
+ * What "Copy for coding agent" copies: where to read the issue (the MCP server's
  * read_issue), what to do with sub-issues, and how to mark progress.
  */
 export function codingInstruction(
@@ -446,7 +453,7 @@ export function issuePanel(
   <form method="post" action="${action}" class="is-control" data-change-submit>${hidden}<input type="hidden" name="action" value="update">
     <label><span>Due</span><input class="db-input" type="date" name="dueOn" value="${issue.dueOn ?? ''}"></label><button class="db-btn" type="submit">Save</button></form>
   <form method="post" action="${action}" class="is-control" data-change-submit>${hidden}<input type="hidden" name="action" value="update">
-    <label><span>Estimate</span><input class="db-input" name="estimate" value="${issue.estimate ?? ''}" placeholder="None" maxlength="30"></label><button class="db-btn" type="submit">Save</button></form>
+    <label class="is-estimate"><span>Estimate</span>${estimateInputs(issue.estimate, 'None')}</label><button class="db-btn" type="submit">Save</button></form>
 </div>`
     : html`<p class="is-facts">${statusChip(issue.status)} ${who(issue.assignee)}</p>`;
 
@@ -510,7 +517,7 @@ export function issuePanel(
     : null;
 
   const actions = html`<div class="is-actions">
-  <button type="button" class="db-btn db-btn--primary" data-copy="is-agent-${issue.id}" data-agent-instruction>${raw(icon('code', 15))}<span>Send to coding agent</span></button>
+  <button type="button" class="db-btn db-btn--primary" data-copy="is-agent-${issue.id}" data-agent-instruction data-copied-label="Copied">${raw(icon('code', 15))}<span>Copy for coding agent</span></button>
   <pre id="is-agent-${issue.id}" hidden>${agent}</pre>
   ${
     edit && !issue.parent
@@ -730,7 +737,7 @@ export function newIssuePage(
     )}
     ${field('Assignee', select('assigneeId', values.assigneeId, [{ value: '', label: 'Nobody' }, ...options.people.map((p) => ({ value: p.id, label: p.name }))]))}
     ${field('Due', html`<input class="db-input" type="date" name="dueOn" value="${values.dueOn}">`)}
-    ${field('Estimate', html`<input class="db-input" name="estimate" value="${values.estimate}" maxlength="30" placeholder="2 days">`)}
+    ${field('Estimate', html`<span class="is-estimate">${estimateInputs(values.estimate, '2')}</span>`)}
   </div>
   ${
     internal.length && !options.parent

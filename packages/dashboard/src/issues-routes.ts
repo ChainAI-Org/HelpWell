@@ -52,6 +52,7 @@ import {
 } from '@helpwell/core/repos';
 import type { Settings, SettingsStore } from '@helpwell/core/settings';
 import { button } from './components.js';
+import { estimateFromForm, formHasEstimate } from './estimate.js';
 import { can, type DashboardContext } from './layout.js';
 import {
   type IssueFilters,
@@ -449,7 +450,7 @@ export async function issuesPost(
         assigneeId: value('assigneeId') || null,
         parentId: value('parentId') || null,
         dueOn: value('dueOn') || null,
-        estimate: value('estimate') || null,
+        estimate: estimateFromForm(form),
         conversationId: value('conversationId') || null,
         roadmapId: value('roadmapId') || null,
       });
@@ -481,7 +482,7 @@ export async function issuesPost(
             statusId: value('statusId'),
             assigneeId: value('assigneeId'),
             dueOn: value('dueOn'),
-            estimate: value('estimate'),
+            estimate: estimateFromForm(form) ?? '',
             parentId: value('parentId'),
             roadmapId: value('roadmapId'),
             conversationId: value('conversationId'),
@@ -618,7 +619,7 @@ export async function issuesPost(
     if (form.has('statusId')) patch.statusId = value('statusId');
     if (form.has('assigneeId')) patch.assigneeId = value('assigneeId') || null;
     if (form.has('dueOn')) patch.dueOn = value('dueOn') || null;
-    if (form.has('estimate')) patch.estimate = value('estimate') || null;
+    if (formHasEstimate(form)) patch.estimate = estimateFromForm(form);
     if (form.has('parentId')) patch.parentId = value('parentId') || null;
     if (form.has('kind') && (ISSUE_KINDS as readonly string[]).includes(value('kind')))
       patch.kind = value('kind') as IssueKind;

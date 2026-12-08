@@ -118,6 +118,12 @@ export const ISSUE_STYLES = `
 .is-control label { display: flex; align-items: center; gap: 8px; padding: 2px 0 2px 12px; font-size: 12.5px; color: var(--hw-muted); transition: background .18s ease-in-out; }
 .is-control label:hover, .is-control label:focus-within { background: var(--hw-surface); }
 .is-control .db-select, .is-control .db-input { border: 0; background: transparent; box-shadow: none; padding-left: 0; font-weight: 600; color: var(--hw-ink); min-width: 0; }
+.is-estimate { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.is-estimate__amount { width: 5.5em; flex: none; }
+.is-estimate__unit { width: auto; flex: 1; min-width: 0; }
+.is-control .is-estimate__amount { width: 3.6em; text-align: right; padding-right: 0; -moz-appearance: textfield; }
+.is-control .is-estimate__amount::-webkit-inner-spin-button, .is-control .is-estimate__amount::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.is-control .is-estimate__unit { cursor: pointer; appearance: none; -webkit-appearance: none; padding-right: 0; }
 .is-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .is-actions form { margin: 0; }
 .is-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

@@ -38,11 +38,11 @@ to Ignored stays ignored. Both can be turned off in **Issues → Settings**.
 Click a row and the issue opens in a panel beside the list: status, assignee,
 due date and estimate, the description, the error with its stack, every recent
 occurrence, the conversations it came from, and its sub-issues. The top of the
-panel keeps two actions in reach, **Send to coding agent** and **Add
+panel keeps two actions in reach, **Copy for coding agent** and **Add
 sub-issue**; GitHub, the roadmap, **Merge duplicates** and **Ignore** are in
 the **More** menu.
 
-<img src="../readme/issues-panel.webp" alt="An issue's panel: status, assignee, due date and estimate, Send to coding agent and Add sub-issue, a description with links to other issues, and two sub-issues with progress" width="100%">
+<img src="../readme/issues-panel.webp" alt="An issue's panel: status, assignee, due date and estimate, Copy for coding agent and Add sub-issue, a description with links to other issues, and two sub-issues with progress" width="100%">
 
 - **Issue IDs.** Issues are numbered with your own prefix: `ACME-1`, `ACME-2`.
   Set it in **Issues → Settings**.
@@ -57,7 +57,7 @@ the **More** menu.
   list switches to **Your order**, which it remembers. Drop a row onto the
   middle of another to make it that issue's sub-issue, or drag sub-issues to
   reorder them. On a phone, use the Add buttons instead.
-- **Send to coding agent.** Copies an instruction for your coding agent: read
+- **Copy for coding agent.** Copies an instruction for your coding agent: read
   the issue through the MCP server, fix it and its sub-issues, open a pull
   request that fixes the GitHub issue, and move it to **Waiting on release**.
 - **Merge duplicates.** Merging moves the occurrences, people and

@@ -296,10 +296,12 @@ export const SHELL_JS = `
       flash('good', 'Copied! Paste to your agent');
       if (agentInstruction) {
         clearTimeout(button._copyTimer);
-        button.textContent = 'Copied! Paste to your agent';
+        if (button._label == null) button._label = button.innerHTML;
+        button.textContent = button.getAttribute('data-copied-label') || 'Copied! Paste to your agent';
         button.classList.add('db-agent-copied');
         button._copyTimer = setTimeout(function () {
-          button.textContent = 'Agent Instruction';
+          button.innerHTML = button._label;
+          button._label = null;
           button.classList.remove('db-agent-copied');
         }, 3000);
       }

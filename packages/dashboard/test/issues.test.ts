@@ -5,7 +5,7 @@
  */
 
 import type { Db } from '@helpwell/core/db';
-import { listIssueStatuses } from '@helpwell/core/repos';
+import { getIssue, listIssueStatuses } from '@helpwell/core/repos';
 import { SettingsStore } from '@helpwell/core/settings';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createDashboard, type DashboardHandler } from '../src/index.js';
@@ -109,7 +109,7 @@ describe('Issues screens', () => {
       await request('/issues/new', { title: 'Card declined twice', kind: 'bug' }),
     );
     const panel = await page(`/issues?issue=${parent}`);
-    expect(panel).toContain('Send to coding agent');
+    expect(panel).toContain('Copy for coding agent');
     expect(panel).toContain('read_issue');
     expect(panel).toContain('Add an existing issue');
     expect(panel).toContain('data-issue-find data-free');
@@ -158,6 +158,33 @@ describe('Issues screens', () => {
       back: 'https://evil.example/',
     });
     expect(elsewhere.headers.get('location')).toContain('/issues/settings?notice=statuses');
+  });
+
+  it('takes an estimate as a number and a unit, and shows it back', async () => {
+    const id = idFrom(
+      await request('/issues/new', {
+        title: 'Retry webhooks',
+        kind: 'task',
+        estimateAmount: '3',
+        estimateUnit: 'days',
+      }),
+    );
+    expect((await getIssue(db, id, { prefix: 'ACME' }))?.estimate).toBe('3 days');
+    await request(`/issues/${id}`, {
+      action: 'update',
+      estimateAmount: '1',
+      estimateUnit: 'points',
+    });
+    expect((await getIssue(db, id, { prefix: 'ACME' }))?.estimate).toBe('1 point');
+    const panel = await page(`/issues?issue=${id}`);
+    expect(panel).toContain('name="estimateAmount"');
+    expect(panel).toMatch(/<option value="points" selected>Points<\/option>/);
+    await request(`/issues/${id}`, {
+      action: 'update',
+      estimateAmount: '',
+      estimateUnit: 'points',
+    });
+    expect((await getIssue(db, id, { prefix: 'ACME' }))?.estimate).toBeNull();
   });
 
   it('keeps people with their GitHub usernames and assigns to them', async () => {

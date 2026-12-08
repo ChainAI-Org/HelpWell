@@ -57,7 +57,7 @@ export const ISSUES_JS = `
   document.addEventListener('change', function (event) {
     var input = event.target;
     var form = input && input.closest && input.closest('form[data-change-submit]');
-    if (form && input.tagName === 'INPUT') form.requestSubmit ? form.requestSubmit() : form.submit();
+    if (form && (input.tagName === 'INPUT' || input.tagName === 'SELECT')) form.requestSubmit ? form.requestSubmit() : form.submit();
   });
   document.querySelectorAll('form[data-change-submit]').forEach(function (form) {
     var save = form.querySelector('button[type="submit"]');
