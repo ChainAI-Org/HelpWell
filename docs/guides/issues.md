@@ -1,0 +1,107 @@
+# Issues
+
+What breaks on your site, what customers ask for and what the team means to do,
+in one tracker that keeps GitHub in step.
+
+[Back to the README](../../README.md)
+
+## Issues
+
+The widget already runs on your pages, so it can see what goes wrong there.
+Every JavaScript error and unhandled promise rejection on a page with the
+widget becomes an issue, with no extra script and no session recording. Bugs
+and feature requests also come from conversations, and anything else the team
+adds by hand.
+
+<img src="../readme/issues.webp" alt="The Issues list: captured errors grouped into one issue each, with how many people they reached, beside bugs, a feature request and a task" width="100%">
+
+### One issue per problem
+
+The same error seen again joins its issue instead of making a new one. The
+fingerprint is the message with numbers, ids and quoted values taken out, plus
+the first frame of the stack that is your own code, so `Cannot read 'rows' of
+undefined` on report 41 and on report 97 is one issue. Each issue counts how
+often it happened and how many different people it reached, and the list is
+sorted by people affected, so the thing hurting the most customers is on top.
+
+Only the message, the stack, the page path (without its query) and the browser
+are kept. Script errors from other origins, `ResizeObserver` noise, browser
+extensions and the widget's own errors are skipped. The widget sends at most
+ten errors a page, a short moment after they happen or as the page goes away,
+and the API takes 30 a minute from one visitor.
+
+A fixed issue that comes back reopens and is marked **Came back**. One you set
+to Ignored stays ignored. Both can be turned off in **Issues → Settings**.
+
+### Working an issue
+
+Click a row and the issue opens in a panel beside the list: status, assignee,
+due date and estimate, the description, the error with its stack, every recent
+occurrence, the conversations it came from, and its sub-issues.
+
+<img src="../readme/issues-panel.webp" alt="An issue's panel: status, assignee, due date and estimate, a description with links to other issues, and two sub-issues" width="100%">
+
+- **Issue IDs.** Issues are numbered with your own prefix: `ACME-1`, `ACME-2`.
+  Set it in **Issues → Settings**.
+- **Links.** Type `#` in a description and pick an issue; `#ACME-12` becomes a
+  link that shows its title and status.
+- **Sub-issues.** Select two or more issues and **Combine into sub-issues**:
+  they go under one new issue, which is what you work. Or add a sub-issue from
+  the panel. One level deep.
+- **Merge duplicates.** Merging moves the occurrences, people and
+  conversations into one issue, and the merged key still opens it.
+- **From a conversation.** A conversation's side panel has **Create issue**,
+  filled in from what the customer said, and a field to add it to an issue
+  that exists by its ID.
+- **The board.** Switch to **Board** to drag cards between statuses.
+
+<img src="../readme/issues-board.webp" alt="The Issues board: cards in To review, Planned, In progress and Waiting on release columns" width="100%">
+
+### Statuses and the roadmap
+
+The statuses are yours to rename, recolour, reorder, add to and remove. Each is
+open or closed, can move a linked card on an **internal** roadmap to a stage,
+and names the matching status on a GitHub project. Public roadmaps never show
+issues.
+
+### People
+
+HelpWell has no accounts of its own, so issues are assigned to people: a name
+and a GitHub username. Once GitHub is connected, the username is picked from
+the repository's assignable users instead of typed. An issue sent to GitHub is
+assigned to that person there, and an assignee set on GitHub comes back as
+them.
+
+### GitHub
+
+In **Issues → Settings → GitHub**:
+
+1. Set the repository, `owner/name`.
+2. Set `GITHUB_TOKEN` in your environment: a fine-grained token with Issues
+   read and write on that repository, and Projects read and write on the
+   organization if you use a project. It never goes in Settings.
+3. Choose whether an issue goes to GitHub when someone presses **Create
+   GitHub issue** in its panel, or every new issue as it arrives.
+4. Optionally paste a GitHub project's address and press **Connect project**:
+   new GitHub issues go on it, and an issue's status moves its card.
+5. To sync back, add a webhook to the repository (and to the organization, for
+   a project) with the payload URL the settings page shows, content type
+   `application/json`, and the value of `GITHUB_WEBHOOK_SECRET` as the secret.
+   Tick Issues (and Projects v2 items).
+
+Closing, reopening or reassigning the GitHub issue, or moving its card, then
+changes the issue here. GitHub is best effort: a change here never fails
+because GitHub did.
+
+### From your coding agent
+
+The MCP server has `list_issues`, `read_issue`, `create_issue` and
+`update_issue`, so an agent can pick the issue that reaches the most people,
+read its stack, fix it, and move it to **Waiting on release**. Contacts are
+never included.
+
+### Turning it off
+
+Turn **Capture errors from the widget** off in **Issues → Settings**, or pass
+`issues: false` to `createHelpWellHandler` for an install that tracks issues
+somewhere else: no issue route answers, and the widget reports nothing.

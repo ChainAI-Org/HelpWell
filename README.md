@@ -29,6 +29,9 @@ An open source alternative to Intercom, Zendesk and Help Scout, for teams going 
   without you.
 - **You train it in minutes.** Every unanswered question becomes a gap, ranked
   by how often people ask it. One click drafts the missing article.
+- **It catches what breaks.** The widget turns the JavaScript errors on your
+  pages into issues, one per problem, ranked by how many people hit it, and
+  keeps them in step with GitHub.
 - **It is hard to abuse.** Prompt injection, secret requests, floods and
   smuggled payloads are refused in code before a model sees them, and the
   sender is blocked.
@@ -85,6 +88,7 @@ Or give your coding agent one prompt and let it do the install. The
 | [The CLI](docs/guides/cli.md) | Drafting and updating articles from code, changelog drafts, screenshots, imports and CI |
 | [Configuration](docs/guides/configuration.md) | Settings, environment, embedding on another site, security headers, many installs in one process |
 | [Identity](docs/guides/identity.md) | Telling HelpWell who a signed-in person is |
+| [Issues](docs/guides/issues.md) | Errors the widget catches, one issue per problem, sub-issues and GitHub sync |
 | [Webhooks](docs/guides/webhooks.md) | Every event and how to verify it |
 | [Support extensions](docs/guides/support-extensions.md) | Plugging human support in |
 | [How it works](docs/guides/how-it-works.md) | The request flow and the nine packages |

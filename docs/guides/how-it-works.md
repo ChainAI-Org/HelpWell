@@ -71,7 +71,7 @@ codegen, no magic.
 | `@helpwell/ui` | Server-rendered HTML primitives the two share |
 | `@helpwell/tokens` | Design tokens and the brand marks |
 | `@helpwell/sdk` | A typed client, for scripts and your own server |
-| `@helpwell/mcp` | An MCP server, so your coding agent can read the gaps, write articles, draft the changelog and run evals |
+| `@helpwell/mcp` | An MCP server, so your coding agent can read the gaps and issues, write articles, draft the changelog and run evals |
 | `helpwell` | The CLI |
 
 Nothing pulls in a UI framework. The widget is plain DOM; the help center and
