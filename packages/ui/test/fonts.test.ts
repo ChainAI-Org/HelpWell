@@ -5,7 +5,13 @@
 
 import { describe, expect, it } from 'vitest';
 import { serveWebFont, webFontAssets } from '../src/font-files.js';
-import { fontFaceCss, WEB_FONT_FILES, webFontFamily } from '../src/index.js';
+import {
+  fontFaceCss,
+  THEME_FONT_FAMILIES,
+  WEB_FONT_FILES,
+  webFontFamily,
+  webFontFiles,
+} from '../src/index.js';
 
 describe('web fonts', () => {
   it('finds a file for every face it declares', () => {
@@ -29,7 +35,9 @@ describe('web fonts', () => {
       'src: url("/help/_fonts/plus-jakarta-sans-latin.woff2") format(\'woff2\')',
     );
     expect(css).toContain('font-style: italic');
-    expect(css.match(/font-display: swap/g)?.length).toBe(WEB_FONT_FILES.length);
+    // The core two only, unless the theme faces are asked for.
+    expect(css.match(/font-display: swap/g)?.length).toBe(webFontFiles().length);
+    expect(css).not.toContain('Newsreader');
     expect(css).toContain('unicode-range: U+0000-00FF');
     // Nothing from a third party.
     expect(css).not.toMatch(/googleapis|gstatic|https?:/);
@@ -43,6 +51,24 @@ describe('web fonts', () => {
     expect(css).toContain('font-family: "HelpWell Plus Jakarta Sans"');
     expect(css).not.toContain('Bricolage');
     expect(webFontFamily('Plus Jakarta Sans', 'Help<Well>')).toBe('HelpWell Plus Jakarta Sans');
+  });
+
+  it('declares a theme face, with its own weights and widths, only when asked', () => {
+    expect(new Set(WEB_FONT_FILES.map((f) => f.family))).toEqual(
+      new Set(['Plus Jakarta Sans', 'Bricolage Grotesque', ...THEME_FONT_FAMILIES]),
+    );
+    const css = fontFaceCss('/help/_fonts', { families: ['Archivo', 'Newsreader'] });
+    expect(css).toContain('font-family: "Archivo"');
+    expect(css).toContain('font-stretch: 62% 125%');
+    expect(css).toContain('src: url("/help/_fonts/newsreader-latin-italic.woff2")');
+    expect(css).not.toContain('Plus Jakarta Sans');
+    // Each theme face comes in latin and latin-ext.
+    for (const family of THEME_FONT_FAMILIES) {
+      const files = webFontFiles({ families: [family] });
+      expect(
+        files.filter((f) => f.style === 'normal').map((f) => f.unicodeRange.slice(0, 6)),
+      ).toEqual(['U+0000', 'U+0100']);
+    }
   });
 
   it('refuses a base that could break out of the rule', () => {

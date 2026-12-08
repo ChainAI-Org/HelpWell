@@ -8,6 +8,7 @@
  *   surveys.ts     storing answers per question, and survey results
  *   stats.ts       impressions, conversions, tour drop-off
  *   personalize.ts `{{field}}` placeholders, and the values the widget fills them with
+ *   templates.ts   the template library new engagements start from
  *
  * The runtime half (choosing what a page view shows, claiming one under the
  * global cap, recording impressions) is repos/engage.ts. Both ride on the
@@ -121,3 +122,12 @@ export {
   type VisitContext,
   visitFromQuery,
 } from './targeting.js';
+export {
+  ENGAGE_TEMPLATES,
+  type EngageTemplate,
+  engageStartingPoint,
+  engageTemplate,
+  searchEngageTemplates,
+  TEMPLATE_CATEGORIES,
+  type TemplateCategory,
+} from './templates.js';

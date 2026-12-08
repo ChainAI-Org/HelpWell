@@ -26,6 +26,18 @@ export interface ArticleView {
   updatedAt: Date | string;
   /** Link to the file in the product repo, when one is configured (HC-08). */
   editUrl: string | null;
+  /**
+   * The developer layout's sections: the body split at its H2s, each
+   * section's prose apart from its code samples, which sit in their own
+   * column beside it (pages/layouts.ts).
+   */
+  sections?: CodeSection[];
+}
+
+/** One H2 section of an article: its prose, and the code samples drawn beside it. */
+export interface CodeSection {
+  proseHtml: string;
+  code: { lang: string; html: string }[];
 }
 
 export interface RelatedArticle {
@@ -110,7 +122,7 @@ export function articlePage(site: SiteContext, article: ArticleView, related: Re
 ${ratingScript(site, article.slug)}`;
 }
 
-function ratingBlock(site: SiteContext, article: Pick<ArticleView, 'slug' | 'title'>) {
+export function ratingBlock(site: SiteContext, article: Pick<ArticleView, 'slug' | 'title'>) {
   if (!(site.ratings ?? true)) return null;
   // Shown by the script once someone says No. The subject names the article,
   // so whoever reads the email knows which one fell short.
@@ -135,7 +147,7 @@ function ratingBlock(site: SiteContext, article: Pick<ArticleView, 'slug' | 'tit
  * Fifteen lines of vanilla JS rather than a framework: this is the only
  * behaviour on the page, and it should not cost a bundle.
  */
-function ratingScript(site: SiteContext, slug: string) {
+export function ratingScript(site: SiteContext, slug: string) {
   if (!(site.ratings ?? true)) return null;
   return html`<script>
 (function () {

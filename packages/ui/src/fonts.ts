@@ -17,7 +17,28 @@
  * it. The bytes are read by `@helpwell/ui/fonts`, which is Node only.
  */
 
-export type WebFontFamily = 'Plus Jakarta Sans' | 'Bricolage Grotesque';
+/** The two families every HelpWell surface is set in. */
+export type CoreFontFamily = 'Plus Jakarta Sans' | 'Bricolage Grotesque';
+
+/**
+ * The faces the help center's themes are set in, served beside the core two.
+ * Declared only on a page whose theme uses them, so a page never lists faces
+ * it does not draw with, and a reader only downloads what the page shows.
+ */
+export const THEME_FONT_FAMILIES = [
+  'Newsreader',
+  'Fraunces',
+  'Archivo',
+  'Inter Tight',
+  'JetBrains Mono',
+  'Space Grotesk',
+  'IBM Plex Sans',
+  'Manrope',
+  'Nunito',
+] as const;
+export type ThemeFontFamily = (typeof THEME_FONT_FAMILIES)[number];
+
+export type WebFontFamily = CoreFontFamily | ThemeFontFamily;
 
 export interface WebFontFile {
   /** The name it is served under, e.g. `plus-jakarta-sans-latin.woff2`. */
@@ -27,6 +48,10 @@ export interface WebFontFile {
   /** The package it ships in, and the file's name there. */
   source: { package: string; file: string };
   unicodeRange: string;
+  /** The weights the variable file spans, as `font-weight` takes them. */
+  weight: string;
+  /** The widths it spans, for a family with a width axis (`font-stretch`). */
+  stretch?: string;
 }
 
 const LATIN =
@@ -44,8 +69,76 @@ const SUBSETS: [subset: string, range: string][] = [
   ['cyrillic-ext', CYRILLIC_EXT],
 ];
 
+const CORE_WEIGHT = '200 800';
 const JAKARTA = '@fontsource-variable/plus-jakarta-sans';
 const BRICOLAGE = '@fontsource-variable/bricolage-grotesque';
+
+/**
+ * The theme faces, latin and latin-ext only: the axes file each uses (the
+ * optical size of the serifs, the width of Archivo, Fraunces' softness), the
+ * weights it spans, and whether its italic ships too.
+ */
+const THEME_FACES: {
+  family: ThemeFontFamily;
+  slug: string;
+  axes: 'wght' | 'standard' | 'full';
+  weight: string;
+  stretch?: string;
+  styles: readonly ('normal' | 'italic')[];
+}[] = [
+  {
+    family: 'Newsreader',
+    slug: 'newsreader',
+    axes: 'standard',
+    weight: '200 800',
+    styles: ['normal', 'italic'],
+  },
+  {
+    family: 'Fraunces',
+    slug: 'fraunces',
+    axes: 'full',
+    weight: '100 900',
+    styles: ['normal', 'italic'],
+  },
+  {
+    family: 'Archivo',
+    slug: 'archivo',
+    axes: 'standard',
+    weight: '100 900',
+    stretch: '62% 125%',
+    styles: ['normal'],
+  },
+  {
+    family: 'Inter Tight',
+    slug: 'inter-tight',
+    axes: 'wght',
+    weight: '100 900',
+    styles: ['normal'],
+  },
+  {
+    family: 'JetBrains Mono',
+    slug: 'jetbrains-mono',
+    axes: 'wght',
+    weight: '100 800',
+    styles: ['normal'],
+  },
+  {
+    family: 'Space Grotesk',
+    slug: 'space-grotesk',
+    axes: 'wght',
+    weight: '300 700',
+    styles: ['normal'],
+  },
+  {
+    family: 'IBM Plex Sans',
+    slug: 'ibm-plex-sans',
+    axes: 'wght',
+    weight: '100 700',
+    styles: ['normal'],
+  },
+  { family: 'Manrope', slug: 'manrope', axes: 'wght', weight: '200 800', styles: ['normal'] },
+  { family: 'Nunito', slug: 'nunito', axes: 'wght', weight: '200 1000', styles: ['normal'] },
+];
 
 /**
  * Every file HelpWell serves. Plus Jakarta Sans in both styles, since body
@@ -60,6 +153,7 @@ export const WEB_FONT_FILES: readonly WebFontFile[] = [
       style,
       source: { package: JAKARTA, file: `plus-jakarta-sans-${subset}-wght-${style}.woff2` },
       unicodeRange,
+      weight: CORE_WEIGHT,
     })),
   ),
   ...SUBSETS.filter(([subset]) => subset !== 'cyrillic-ext').map(([subset, unicodeRange]) => ({
@@ -68,11 +162,28 @@ export const WEB_FONT_FILES: readonly WebFontFile[] = [
     style: 'normal' as const,
     source: { package: BRICOLAGE, file: `bricolage-grotesque-${subset}-wght-normal.woff2` },
     unicodeRange,
+    weight: CORE_WEIGHT,
   })),
+  ...THEME_FACES.flatMap((face) =>
+    face.styles.flatMap((style) =>
+      SUBSETS.slice(0, 2).map(([subset, unicodeRange]) => ({
+        name: `${face.slug}-${subset}${style === 'italic' ? '-italic' : ''}.woff2`,
+        family: face.family,
+        style,
+        source: {
+          package: `@fontsource-variable/${face.slug}`,
+          file: `${face.slug}-${subset}-${face.axes}-${style}.woff2`,
+        },
+        unicodeRange,
+        weight: face.weight,
+        ...(face.stretch ? { stretch: face.stretch } : {}),
+      })),
+    ),
+  ),
 ];
 
 export interface FontFaceOptions {
-  /** Only these families. Default: both. */
+  /** Only these families. Default: the core two, Plus Jakarta Sans and Bricolage Grotesque. */
   families?: readonly WebFontFamily[];
   /**
    * Declare the faces under a family name of their own, e.g. `HelpWell` gives
@@ -99,7 +210,10 @@ function safeBase(base: string): string | null {
 
 /** The files a face list covers. */
 export function webFontFiles(options: FontFaceOptions = {}): WebFontFile[] {
-  const families = options.families ?? ['Plus Jakarta Sans', 'Bricolage Grotesque'];
+  const families: readonly WebFontFamily[] = options.families ?? [
+    'Plus Jakarta Sans',
+    'Bricolage Grotesque',
+  ];
   return WEB_FONT_FILES.filter((file) => families.includes(file.family));
 }
 
@@ -121,7 +235,7 @@ export function fontFaceCss(base: string, options: FontFaceOptions = {}): string
       (file) => `@font-face {
   font-family: ${JSON.stringify(webFontFamily(file.family, options.prefix))};
   font-style: ${file.style};
-  font-weight: 200 800;
+  font-weight: ${file.weight};${file.stretch ? `\n  font-stretch: ${file.stretch};` : ''}
   font-display: swap;
   src: url(${JSON.stringify(`${root}/${file.name}`)}) format('woff2');
   unicode-range: ${file.unicodeRange};

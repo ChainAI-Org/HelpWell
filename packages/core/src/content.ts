@@ -115,3 +115,18 @@ export {
   createMemoryContentSource,
   type FileContentSourceOptions,
 } from './content/source.js';
+// The "From template" library: ready articles to start from.
+export {
+  ARTICLE_TEMPLATE_CATEGORIES,
+  ARTICLE_TEMPLATES,
+  type ArticleTemplate,
+  type ArticleTemplateCategory,
+  articleTemplateVariants,
+  BRAND_NAME_TOKEN,
+  fillArticleTemplate,
+  getArticleTemplate,
+  searchArticleTemplates,
+  TEMPLATE_LINK,
+  TEMPLATE_TODO,
+  templateSlots,
+} from './content/templates/index.js';

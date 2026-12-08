@@ -6,7 +6,8 @@
  * duplicate and delete. Above it, the settings that apply to all of them:
  * Engage on or off, and the global cap on how often anyone is interrupted.
  *
- * The gallery: a template for each type, and a blank one.
+ * The gallery: the template library (core's ENGAGE_TEMPLATES), grouped by
+ * type, each card with its category and variant, and a blank one per type.
  */
 
 import type {
@@ -34,7 +35,7 @@ import type { DashboardContext } from '../layout.js';
 import { KIND_LOOK } from './editor.js';
 import { RANGES, type Range } from './results.js';
 import { bannerPosition, beacon, modalLayout, placement, tourStep } from './sketches.js';
-import { KIND_HINTS, KIND_LABELS, TEMPLATES } from './templates.js';
+import { KIND_HINTS, KIND_LABELS, TEMPLATES, type Template } from './templates.js';
 
 export interface ListQuery {
   kind: EngagementKind | null;
@@ -217,9 +218,10 @@ export function galleryPage(context: DashboardContext): RawHtml {
         ${join(
           templates.map(
             (t) => html`<a class="en-template" href="${base}?template=${t.key}">
-          <span class="en-template__pic">${templatePicture(t.kind, t.key)}</span>
+          <span class="en-template__pic">${templatePicture(t)}</span>
           <span class="en-template__text"><span class="en-template__title">${t.title}</span>
-          <span class="en-template__desc">${t.description}</span></span>
+          <span class="en-template__desc">${t.description}</span>
+          <span class="en-template__meta">${t.category} · ${t.variant}</span></span>
         </a>`,
           ),
         )}
@@ -244,17 +246,25 @@ ${
 }
 
 /** A small drawing of what a template makes, for its card in the gallery. */
-function templatePicture(kind: EngagementKind, key: string): RawHtml {
-  switch (kind) {
+function templatePicture(template: Template): RawHtml {
+  const definition = template.definition as Record<string, Record<string, unknown> | undefined>;
+  switch (template.kind) {
     case 'modal':
-      return modalLayout(key === 'feature-launch' ? 'side' : 'top');
+      return modalLayout(
+        ((definition.modal?.slides as unknown[]) ?? []).length > 1 ? 'side' : 'top',
+      );
     case 'banner':
-      return bannerPosition('top', false);
+      return bannerPosition(
+        definition.banner?.position === 'bottom' ? 'bottom' : 'top',
+        definition.banner?.style === 'floating',
+      );
     case 'hotspot':
-      return beacon('pulse');
+      return beacon(definition.hotspot?.beacon === 'question' ? 'question' : 'pulse');
     case 'tour':
       return tourStep();
-    case 'survey':
-      return placement('corner');
+    case 'survey': {
+      const where = definition.survey?.placement;
+      return placement(where === 'center' || where === 'bar' ? where : 'corner');
+    }
   }
 }

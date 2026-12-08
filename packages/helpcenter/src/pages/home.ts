@@ -232,7 +232,7 @@ export function updatedAgo(value: Date | string, locale?: string, now = Date.now
   return format.format(-Math.floor(days / 365), 'year');
 }
 
-function articleRow(site: SiteContext, article: ArticleCard) {
+export function articleRow(site: SiteContext, article: ArticleCard) {
   return html`
     <li>
       <a href="${siteLink(site, `/${slugPath(article.slug)}`)}">
@@ -249,7 +249,7 @@ function articleRow(site: SiteContext, article: ArticleCard) {
     </li>`;
 }
 
-function searchForm(site: SiteContext, value = '') {
+export function searchForm(site: SiteContext, value = '') {
   // A plain GET form, so search works with JavaScript switched off and the
   // result page has a URL that can be shared.
   return html`

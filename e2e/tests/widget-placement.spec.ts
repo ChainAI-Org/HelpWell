@@ -4,6 +4,7 @@
  * middle of the screen from there, and is still there on the next page load.
  */
 
+import type { Locator } from '@playwright/test';
 import { expect, test } from '../fixtures';
 
 test('a visitor drags the launcher, and it stays where they put it', async ({
@@ -31,6 +32,11 @@ test('a visitor drags the launcher, and it stays where they put it', async ({
   await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 5 });
   await page.mouse.move(to.x, to.y, { steps: 5 });
   await page.mouse.up();
+  // The launcher grows a little while it is held and eases back on release,
+  // and lifts while the pointer is over it. Its box is measured at rest:
+  // the pointer moved off it and the release transition finished.
+  await page.mouse.move(viewport.width / 2, viewport.height - 4);
+  await expectAtRest(widget.launcher);
 
   await expect(widget.host).toHaveAttribute('data-position', 'top-left');
   // Letting go is not a click: the panel stays closed.
@@ -42,15 +48,33 @@ test('a visitor drags the launcher, and it stays where they put it', async ({
   // The next page load puts it back where they left it.
   await page.reload();
   await expect(widget.host).toHaveAttribute('data-position', 'top-left');
+  await expectAtRest(widget.launcher);
   const again = (await widget.launcher.boundingBox())!;
   expect(Math.abs(again.x - moved.x)).toBeLessThan(2);
   expect(Math.abs(again.y - moved.y)).toBeLessThan(2);
 
   // A click still opens it, and the panel opens onto the screen, not off it.
   await widget.open();
+  await expectAtRest(widget.panel);
   const panel = (await widget.panel.boundingBox())!;
   expect(panel.x).toBeGreaterThanOrEqual(0);
   expect(panel.y).toBeGreaterThanOrEqual(0);
   expect(panel.x + panel.width).toBeLessThanOrEqual(viewport.width + 1);
   expect(panel.y + panel.height).toBeLessThanOrEqual(viewport.height + 1);
 });
+
+/**
+ * Waits until an element has no transform left and nothing animating: the
+ * launcher not held, hovered or easing back, the panel done opening. Boxes
+ * measured mid-transition are wherever the easing happens to be.
+ */
+async function expectAtRest(element: Locator): Promise<void> {
+  await expect
+    .poll(() =>
+      element.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return style.transform === 'none' && el.getAnimations().length === 0;
+      }),
+    )
+    .toBe(true);
+}
