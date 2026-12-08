@@ -453,7 +453,7 @@ export function issuePanel(
   <form method="post" action="${action}" class="is-control" data-change-submit>${hidden}<input type="hidden" name="action" value="update">
     <label><span>Due</span><input class="db-input" type="date" name="dueOn" value="${issue.dueOn ?? ''}"></label><button class="db-btn" type="submit">Save</button></form>
   <form method="post" action="${action}" class="is-control" data-change-submit>${hidden}<input type="hidden" name="action" value="update">
-    <label class="is-estimate"><span>Estimate</span>${estimateInputs(issue.estimate, 'None')}</label><button class="db-btn" type="submit">Save</button></form>
+    <label class="is-estimate"><span>Estimate</span>${estimateInputs(issue.estimate, '0')}</label><button class="db-btn" type="submit">Save</button></form>
 </div>`
     : html`<p class="is-facts">${statusChip(issue.status)} ${who(issue.assignee)}</p>`;
 
