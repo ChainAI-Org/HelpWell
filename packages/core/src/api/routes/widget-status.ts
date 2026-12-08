@@ -9,6 +9,7 @@
  */
 
 import type { StatusLevel } from '../../settings/schema.js';
+import { readBlogFeed } from '../blog-feed.js';
 import type { RequestContext } from '../context.js';
 import { requireAdmin } from '../context.js';
 import { botCheckStatus, TURNSTILE_CSP, TURNSTILE_SECRET_ENV } from '../human-check.js';
@@ -36,6 +37,24 @@ export function widgetStatusRoutes(router: Router<RequestContext>): Router<Reque
     return json(await currentStatus(context), {
       headers: { 'cache-control': 'public, max-age=60' },
     });
+  });
+
+  /**
+   * The Blog posts block: the posts of a feed one of the saved Home blocks names. Any other URL is
+   * refused, so this is never a way to make the server fetch something of the caller's choosing.
+   */
+  router.get('/blog', async ({ query, context }) => {
+    const feed = (query.get('feed') ?? '').trim();
+    const home = context.settings.widget.home;
+    const named = [home.blocks, ...home.pages.map((page) => page.blocks)]
+      .flat()
+      .some((block) => block.type === 'blog' && block.url.trim() === feed);
+    if (!feed || !named || !httpsUrl(feed)) return json({ items: [] }, { status: 404 });
+    const items = await readBlogFeed(feed);
+    return json(
+      { items: items.slice(0, 10) },
+      { headers: { 'cache-control': 'public, max-age=600' } },
+    );
   });
 
   /**

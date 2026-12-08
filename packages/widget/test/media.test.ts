@@ -160,12 +160,37 @@ describe('images', () => {
 });
 
 describe('video', () => {
-  it('keeps YouTube, Vimeo and Loom as links by default, with nothing framed', () => {
+  it('keeps YouTube, Vimeo and Loom as links only when told to, with nothing framed', () => {
     const el = render(
       '![Setup](https://www.youtube.com/watch?v=dQw4w9WgXcQ)\n\n![Tour](https://vimeo.com/123456)\n\n![Walkthrough](https://www.loom.com/share/0123456789abcdef0123456789abcdef)',
     );
     expect(el.querySelectorAll('p.hc-video-link a')).toHaveLength(3);
     expect(fetches(el)).toEqual([]);
+  });
+
+  it('plays in place by default, with nothing loaded before the click', () => {
+    const el = document.createElement('div');
+    el.appendChild(renderRich('![Setup](https://www.youtube.com/watch?v=dQw4w9WgXcQ)'));
+    document.body.appendChild(el);
+    expect(el.querySelector('button.hw-video__play')).not.toBeNull();
+    expect(fetches(el)).toEqual([]);
+  });
+
+  it('turns into a link to the provider when the page refuses the player', () => {
+    const el = document.createElement('div');
+    el.appendChild(renderRich('![Setup](https://www.youtube.com/watch?v=dQw4w9WgXcQ)'));
+    document.body.appendChild(el);
+    el.querySelector<HTMLButtonElement>('.hw-video__play')!.click();
+    expect(el.querySelector('iframe')).not.toBeNull();
+    const refused = new Event('securitypolicyviolation') as Event & { blockedURI: string };
+    Object.defineProperty(refused, 'blockedURI', {
+      value: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
+    });
+    document.dispatchEvent(refused);
+    expect(el.querySelector('iframe')).toBeNull();
+    const link = el.querySelector<HTMLAnchorElement>('a.hw-video__play');
+    expect(link?.getAttribute('href')).toContain('youtube.com');
+    expect(link?.textContent).toContain('Watch on YouTube');
   });
 
   it('plays inline only after a click, from YouTube’s no-cookie domain', () => {

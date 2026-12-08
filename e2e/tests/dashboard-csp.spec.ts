@@ -39,6 +39,7 @@ const SCREENS = [
   '/settings?tab=general',
   '/settings?tab=agent',
   '/settings?tab=widget',
+  '/settings?tab=status',
   '/settings?tab=knowledge',
   '/settings?tab=changelog',
   '/settings?tab=data',
@@ -119,9 +120,11 @@ test('the scripts do their work: the palette, the editors, previews and the bloc
 
   // The Home tab's block list keeps its JSON in step, and the island saves it.
   await page.goto(`${DASHBOARD_PATH}/settings?tab=widget`);
-  const blocks = page.locator('.db-blocks__list > *');
+  await page.getByRole('tab', { name: /Home screen/ }).click();
+  const list = page.locator('[data-blocks="db-home-blocks"]');
+  const blocks = list.locator('.db-blocks__list > *');
   const before = await blocks.count();
-  await page.locator('[data-block-add]').click();
+  await list.locator('[data-block-add="card"]').click();
   await expect(blocks).toHaveCount(before + 1);
   await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
 

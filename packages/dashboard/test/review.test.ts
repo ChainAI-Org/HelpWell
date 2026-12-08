@@ -853,14 +853,17 @@ describe('settings copy and controls', () => {
     expect(page).not.toMatch(/threshold|escalat/i);
   });
 
-  it('edits the home blocks as an ordered list, and the status, media and bot check', async () => {
+  it('edits the home blocks as an ordered list, and the status, email card and bot check', async () => {
     const widget = await body('/settings?tab=widget');
     expect(widget).toContain('data-blocks="db-home-blocks"');
     expect(widget).toContain('data-block-move="up"');
     expect(widget).toContain('data-block-template="links"');
-    expect(widget).toContain('data-patch="widget.status.mode"');
-    expect(widget).toContain('data-patch="widget.status.message"');
-    expect(widget).toContain('data-patch="widget.media.inlineVideo"');
+    expect(widget).toContain('data-patch="widget.preChat.requireWorkEmail"');
+    // Videos need no setting: they always play where they sit.
+    expect(widget).not.toContain('widget.media.inlineVideo');
+    const status = await body('/settings?tab=status');
+    expect(status).toContain('data-patch="widget.status.mode"');
+    expect(status).toContain('data-patch="widget.status.message"');
     // The island saves JSON from the editor's hidden input; the editor's own
     // script keeps that input in step. Both are served files.
     expect(SHELL_JS).toContain("getAttribute('data-patch-type') === 'json'");
@@ -878,16 +881,13 @@ describe('settings copy and controls', () => {
     expect(agent).toContain('data-secret-env="HELPWELL_TURNSTILE_SECRET"');
     expect(agent).toContain('data-check="botcheck"');
     expect(agent).toContain('Off: no challenge is shown.');
-    const widget = await body('/settings?tab=widget');
-    expect(widget).toContain('data-widget-checks="/api/support/admin/widget/checks"');
-    expect(widget).toContain('data-check="status"');
+    const status = await body('/settings?tab=status');
+    expect(status).toContain('data-widget-checks="/api/support/admin/widget/checks"');
+    expect(status).toContain('data-check="status"');
   });
 
   it('adds the CSP the widget needs for what is switched on to the install prompt', async () => {
-    await new SettingsStore(db).update({
-      widget: { media: { inlineVideo: true } },
-      agent: { abuse: { botCheck: 'turnstile' } },
-    });
+    await new SettingsStore(db).update({ agent: { abuse: { botCheck: 'turnstile' } } });
     const fresh = mount();
     const page = await body('/home?framework=html', fresh);
     const prompt = /id="setup-prompt-widget-html">([\s\S]*?)<\/pre>/.exec(page)?.[1] ?? '';

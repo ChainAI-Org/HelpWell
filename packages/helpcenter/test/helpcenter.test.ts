@@ -440,6 +440,36 @@ describe('branding', () => {
     expect(await body('/help')).not.toContain('Powered by');
   });
 
+  it('keeps the credit line when the host requires it, whatever the setting', async () => {
+    await new SettingsStore(db).update({ helpCenter: { poweredBy: false } });
+    const required = createHelpCenter({
+      db,
+      basePath: '/help',
+      origin: ORIGIN,
+      creditRequired: () => true,
+    });
+    const page = await (await required(new Request(`${ORIGIN}/help`))).text();
+    expect(page).toContain('Powered by');
+  });
+
+  it('previews unsaved look changes from a link, and only the look', async () => {
+    const preview = (patch: object) => Buffer.from(JSON.stringify(patch)).toString('base64url');
+    const app = createHelpCenter({ db, basePath: '/help', origin: ORIGIN });
+    const link = preview({ theme: { accent: '#0EA5E9', logoUrl: 'https://evil.test/x.png' } });
+    const response = await app(new Request(`${ORIGIN}/help?preview=${link}`));
+    const page = await response.text();
+    expect(page).toContain('--hw-accent: #0EA5E9');
+    expect(page).not.toContain('evil.test');
+    expect(page).toContain(`href="/help/changelog?preview=${link}"`);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.get('x-robots-tag')).toBe('noindex');
+    // Nothing was saved, and a bad link is the saved help center.
+    expect(await body('/help')).not.toContain('--hw-accent: #0EA5E9');
+    expect(await (await app(new Request(`${ORIGIN}/help?preview=zzz`))).text()).toContain(
+      'help center',
+    );
+  });
+
   it('uses the accent from settings', async () => {
     await new SettingsStore(db).update({ helpCenter: { theme: { accent: '#0EA5E9' } } });
     expect(await body('/help')).toContain('--hw-accent: #0EA5E9');

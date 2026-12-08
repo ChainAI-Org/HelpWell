@@ -61,6 +61,18 @@ export type MarkdownSurface = 'page' | 'panel';
 
 export interface MarkdownOptions {
   surface?: MarkdownSurface;
+  /**
+   * The heading ids already used on the page. Pass the same map to every
+   * part of a page rendered in pieces, so no two headings share an id.
+   */
+  headingIds?: Map<string, number>;
+  /**
+   * Keep an image's title (`![Billing](a.png "Annotated copy of …")`) as
+   * `data-title` on the image. Titles are notes for the team, never shown to
+   * a reader; an editor that reads the rendered page back passes this so the
+   * note survives an edit.
+   */
+  imageTitles?: boolean;
 }
 
 /**
@@ -148,16 +160,22 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): R
   const clean = source.replace(/\r\n/g, '\n').split(NUL).join('');
   const state: State = {
     headings: [],
-    seen: new Map(),
+    seen: options.headingIds ?? new Map(),
     surface: options.surface ?? 'page',
     uid: shortHash(clean),
     tabGroups: 0,
   };
   const lines = escapeHtml(clean).split('\n');
-  return {
-    html: renderBlocks(lines, state, { quoted: false }).join('\n'),
-    headings: state.headings,
-  };
+  const outer = keepImageTitles;
+  keepImageTitles = options.imageTitles ?? false;
+  try {
+    return {
+      html: renderBlocks(lines, state, { quoted: false }).join('\n'),
+      headings: state.headings,
+    };
+  } finally {
+    keepImageTitles = outer;
+  }
 }
 
 function renderBlocks(lines: string[], state: State, scope: Scope): string[] {
@@ -657,7 +675,14 @@ function seconds(value: string | null): number | null {
   return total > 0 ? total : null;
 }
 
-const STANDALONE_IMAGE = /^!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)$/;
+/**
+ * An image's optional title after its URL, as escaping left it:
+ * `![Billing](a.png "Annotated copy of _screenshots/billing.png")`.
+ */
+const TITLE = String.raw`(?:[ \t]+&quot;((?:(?!&quot;)[^\n])*)&quot;)?`;
+const STANDALONE_IMAGE = new RegExp(
+  String.raw`^!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)${TITLE}\)$`,
+);
 
 /**
  * `![Setting up billing](https://www.youtube.com/watch?v=…)` on a line of its
@@ -691,7 +716,10 @@ function standaloneVideo(line: string, state: State): string | null {
 
 /** A URL in `(...)`: no whitespace, with one level of balanced parentheses. */
 const URL_IN_PARENS = String.raw`\(((?:[^()\s]|\([^()\s]*\))+)\)`;
-const IMAGE = new RegExp(String.raw`!\[([^\]]*)\]${URL_IN_PARENS}`, 'g');
+const IMAGE = new RegExp(String.raw`!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)${TITLE}\)`, 'g');
+
+/** Set for the length of one `renderMarkdown` call: `MarkdownOptions.imageTitles`. */
+let keepImageTitles = false;
 const LINK = new RegExp(String.raw`\[([^\]]+)\]${URL_IN_PARENS}`, 'g');
 const PLACEHOLDER = new RegExp(`${NUL}(\\d+)${NUL}`, 'g');
 
@@ -705,7 +733,7 @@ function inline(text: string): string {
   let out = text
     // Code first, so nothing inside a span is read as a link or emphasis.
     .replace(/`([^`]+)`/g, (_, code: string) => keep(`<code>${code}</code>`))
-    .replace(IMAGE, (_, alt: string, src: string) => {
+    .replace(IMAGE, (_, alt: string, src: string, title: string | undefined) => {
       if (!safeUrl(src)) return alt;
       // A video in the middle of a sentence cannot be a player; it is a link to one.
       const video = videoEmbed(decodeEntities(src));
@@ -713,7 +741,8 @@ function inline(text: string): string {
         const attrs = isExternal(video.url) ? ' target="_blank" rel="noopener noreferrer"' : '';
         return keep(`<a href="${escapeHtml(video.url)}"${attrs}>${alt || 'Watch the video'}</a>`);
       }
-      return keep(`<img src="${src}" alt="${alt}" loading="lazy">`);
+      const note = keepImageTitles && title ? ` data-title="${title}"` : '';
+      return keep(`<img src="${src}" alt="${alt}"${note} loading="lazy">`);
     })
     .replace(LINK, (_, label: string, href: string) => {
       if (!safeUrl(href)) return label;
@@ -730,11 +759,22 @@ function inline(text: string): string {
   return out;
 }
 
+/**
+ * Bold, italic, `++underline++` and `~~strikethrough~~`, which a teammate's
+ * reply carries from the inbox's formatting toolbar. A delimiter has to touch
+ * the words it wraps, so `5 * 3 * 2` and `C++ and C++` stay as written, and an
+ * underscore inside a word (`snake_case_name`) is never italic.
+ */
 function emphasis(text: string): string {
   return text
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|[\s(])\*([^*]+)\*/g, '$1<em>$2</em>')
-    .replace(/(^|[\s(])_([^_]+)_/g, '$1<em>$2</em>');
+    .replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, '<strong>$1</strong>')
+    .replace(/(?<!\*)\*(?=[^\s*])([^\n*]*?[^\s*])\*(?!\*)/g, '<em>$1</em>')
+    .replace(/(^|[^\p{L}\p{N}_])_(?=\S)([^\n]*?\S)_(?![\p{L}\p{N}_])/gu, '$1<em>$2</em>')
+    .replace(
+      /(^|[^\p{L}\p{N}+])\+\+(?=[^\s+])([^\n]*?[^\s+])\+\+(?![\p{L}\p{N}+])/gu,
+      '$1<u>$2</u>',
+    )
+    .replace(/~~(?=\S)([^\n]*?\S)~~/g, '<s>$1</s>');
 }
 
 /** What a heading says with its inline markup taken off, for a table of contents. */

@@ -44,7 +44,7 @@ describe('Home blocks', () => {
     const sections = configured.$$('.panel__body .page > *');
     expect(sections[0]?.querySelector('.searchbox')).toBeTruthy();
     expect(sections[1]?.querySelector('.primary')?.textContent).toBe('Ask a question');
-    expect(sections[2]?.querySelector('.section__title')?.textContent).toBe("What's new");
+    expect(sections[2]?.querySelector('.blockHead__title')?.textContent).toBe("What's new");
     expect(sections[3]?.querySelector('.statusLink')?.getAttribute('href')).toBe(
       'https://status.acme.com',
     );
@@ -111,11 +111,285 @@ describe('Home blocks', () => {
     expect(w.$('.homeCard strong')?.textContent).toBe('Thursdays');
     expect(w.$('.homeCard__cta')?.getAttribute('href')).toBe('https://acme.com/book');
     expect(w.$('.homeCard__image')?.getAttribute('src')).toBe('https://cdn.acme.com/office.png');
-    expect(w.$$('.section__title').map((t) => t.textContent)).toContain('Start here');
-    const lists = w.$$('.rowlist');
-    expect(lists[lists.length - 1]?.querySelector('.row__title')?.textContent).toBe(
+    expect(w.$$('.blockHead__title').map((t) => t.textContent)).toContain('Start here');
+    // Chosen articles are rows, each with the knowledge base's icon.
+    const lists = w.$$('.richList');
+    expect(lists[lists.length - 1]?.querySelector('.richRow__title')?.textContent).toBe(
       'Exporting invoices',
     );
+    expect(lists[lists.length - 1]?.querySelector('.richRow__icon svg')).not.toBeNull();
+  });
+});
+
+describe('Home blocks of your own', () => {
+  it('embeds an https page in a sandboxed frame, and skips anything else', async () => {
+    const w = await home(
+      withBlocks([
+        { type: 'embed', title: 'Book a call', url: 'https://cal.example.com/acme', height: 300 },
+        { type: 'embed', url: 'http://insecure.example.com' },
+        { type: 'embed', url: 'javascript:alert(1)' },
+      ] as HomeBlock[]),
+    );
+    const frames = w.$$('iframe.homeEmbed');
+    expect(frames).toHaveLength(1);
+    expect(frames[0]?.getAttribute('src')).toBe('https://cal.example.com/acme');
+    expect(frames[0]?.getAttribute('sandbox')).toContain('allow-scripts');
+    expect((frames[0] as HTMLIFrameElement).style.height).toBe('300px');
+  });
+
+  it("draws a custom block with the renderer the site's code registered under its name", async () => {
+    const off = registerHomeBlock('pricing-promo', (block) => {
+      const el = document.createElement('p');
+      el.className = 'test-promo';
+      el.textContent = (block as { data?: string }).data ?? '';
+      return el;
+    });
+    try {
+      const w = await home(
+        withBlocks([
+          { type: 'custom', name: 'pricing-promo', data: '20% off' },
+          { type: 'custom', name: 'not-registered' },
+        ] as HomeBlock[]),
+      );
+      expect(w.$$('.test-promo').map((el) => el.textContent)).toEqual(['20% off']);
+    } finally {
+      off();
+    }
+  });
+});
+
+describe('Home blocks in the dashboard preview', () => {
+  it('shows sample content for blocks with nothing to show yet, only when the preview asks', async () => {
+    const blocks: HomeBlock[] = [
+      { type: 'articles' },
+      { type: 'updates' },
+      { type: 'status' },
+      { type: 'card' } as HomeBlock,
+    ];
+    const w = await home(withBlocks(blocks), {
+      'GET /articles': { items: [] },
+      'GET /changelog': { items: [] },
+    });
+    // A real visitor sees nothing for empty blocks.
+    expect(w.$('.homeSample')).toBeNull();
+    expect(w.$$('.richRow__title')).toHaveLength(0);
+
+    w.widget.preview.samples(true);
+    await flush(20);
+    expect(w.$$('.richRow__title').map((t) => t.textContent)).toContain('Getting started');
+    expect(w.$$('.post__title').map((t) => t.textContent)).toContain('Dark mode is here');
+    // Never a made-up status: until a status page is connected, the block says it needs one.
+    expect(w.$('.statusRow')).toBeNull();
+    expect(w.$$('.homeSample__name').map((t) => t.textContent)).toEqual([
+      'Status page',
+      'Offer or card',
+    ]);
+    expect(w.$$('.homeSample__hint')[0]?.textContent).toBe(
+      'Connect your status page to show it here.',
+    );
+
+    w.widget.preview.samples(false);
+    await flush(20);
+    expect(w.$('.homeSample')).toBeNull();
+  });
+});
+
+describe('Home blocks for marketing', () => {
+  it('puts the latest articles first when asked', async () => {
+    const w = await home(withBlocks([{ type: 'articles', sort: 'latest', limit: 2 }]), {
+      'GET /articles': {
+        items: [
+          {
+            slug: 'old',
+            title: 'Old one',
+            description: null,
+            collection: 'a',
+            reading_minutes: 1,
+            updated_at: '2026-01-01T00:00:00Z',
+          },
+          {
+            slug: 'new',
+            title: 'New one',
+            description: null,
+            collection: 'a',
+            reading_minutes: 1,
+            updated_at: '2026-10-01T00:00:00Z',
+          },
+          {
+            slug: 'mid',
+            title: 'Middle',
+            description: null,
+            collection: 'a',
+            reading_minutes: 1,
+            updated_at: '2026-05-01T00:00:00Z',
+          },
+        ],
+      },
+    });
+    // Newest first, every article the same row, with no featured header.
+    expect(w.$('.feature')).toBeNull();
+    expect(w.$$('.richRow__title').map((t) => t.textContent)).toEqual(['New one', 'Middle']);
+    expect(w.$$('.blockHead__title').map((t) => t.textContent)).toContain('Latest articles');
+  });
+
+  it("wears each article's collection icon and color", async () => {
+    const article = (slug: string, collection: string, days: number) => ({
+      slug,
+      title: slug,
+      description: null,
+      collection,
+      reading_minutes: 1,
+      updated_at: new Date(Date.now() - days * 86_400_000).toISOString(),
+    });
+    const routes = {
+      'GET /articles': { items: [article('newest', 'billing', 1), article('older', 'team', 4)] },
+      'GET /collections': {
+        items: [
+          {
+            id: 'billing',
+            title: 'Plans and billing',
+            description: null,
+            icon: 'credit-card',
+            tint: 'peach',
+            articles: 1,
+          },
+          {
+            id: 'team',
+            title: 'Team',
+            description: null,
+            icon: 'users',
+            tint: 'mint',
+            articles: 1,
+          },
+        ],
+      },
+    };
+    const w = await home(withBlocks([{ type: 'articles', sort: 'latest' }]), routes);
+    const rows = w.$$('.richRow');
+    expect(rows.map((row) => row.getAttribute('data-tint'))).toEqual(['peach', 'mint']);
+    expect(w.$('.richRow__icon svg')).not.toBeNull();
+    expect(w.$('.feature')).toBeNull();
+  });
+
+  it('lists updates as posts: a dated line, the title, then the excerpt as text', async () => {
+    const w = await home(withBlocks([{ type: 'updates', count: 2 }]), {
+      'GET /changelog': {
+        items: [
+          {
+            id: 'c1',
+            version: 'v2.4',
+            title: 'Dark mode is here',
+            summary: 'Every screen, in the theme your system uses.',
+            tags: [],
+            coverUrl: 'https://cdn.acme.com/cover.png',
+            publishedAt: new Date().toISOString(),
+          },
+        ],
+      },
+    });
+    expect(w.$('.post__when')?.textContent).toContain('Version 2.4');
+    expect(w.$('.post__title')?.textContent).toBe('Dark mode is here');
+    expect(w.$('.post__excerpt')?.textContent).toBe('Every screen, in the theme your system uses.');
+    // No header picture, even when the entry has a cover.
+    expect(w.$('.post img')).toBeNull();
+  });
+
+  it('lists blog posts from the feed: date, title and excerpt, each opening the post', async () => {
+    const feed = 'https://acme.com/feed';
+    const w = await home(withBlocks([{ type: 'blog', url: feed, count: 1 }]), {
+      'GET /blog': {
+        items: [
+          {
+            title: 'How we cut response times',
+            url: 'https://acme.com/blog/response-times',
+            excerpt: 'Three changes that halved our first reply.',
+            publishedAt: new Date().toISOString(),
+          },
+          {
+            title: 'Second',
+            url: 'https://acme.com/blog/second',
+            excerpt: '',
+            publishedAt: null,
+          },
+        ],
+      },
+    });
+    const posts = w.$$('a.post');
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.getAttribute('href')).toBe('https://acme.com/blog/response-times');
+    expect(posts[0]?.getAttribute('target')).toBe('_blank');
+    expect(w.$('.post__title')?.textContent).toBe('How we cut response times');
+    expect(w.$('.post__excerpt')?.textContent).toBe('Three changes that halved our first reply.');
+    expect(w.$('.blockHead__title')?.textContent).toBe('From the blog');
+  });
+
+  it('draws a demo video as a card that plays in place, whatever the old inline setting says', async () => {
+    const block: HomeBlock = {
+      type: 'video',
+      title: 'See it in 2 minutes',
+      url: 'https://youtu.be/dQw4w9WgXcQ',
+    };
+    for (const media of [undefined, { inlineVideo: false }, { inlineVideo: true }]) {
+      const w = await home(withBlocks([block], media ? { media } : {}));
+      expect(w.$('.homeVideo button.hw-video__play')).not.toBeNull();
+      // Nothing loads from the provider until the click.
+      expect(w.$('.homeVideo iframe')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('shows a webinar until two hours after it starts, with its sign-up link', async () => {
+    const soon = new Date(Date.now() + 86_400_000).toISOString();
+    const w = await home(
+      withBlocks([
+        {
+          type: 'event',
+          title: 'Live demo',
+          startsAt: soon,
+          cta: { label: 'Save my seat', url: 'https://acme.com/webinar' },
+        },
+        {
+          type: 'event',
+          title: 'Last month',
+          startsAt: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+        },
+      ]),
+    );
+    expect(w.$$('.homeEvent').length).toBe(1);
+    expect(w.$('.homeEvent .homeCard__title')?.textContent).toBe('Live demo');
+    expect(w.$('.homeEvent__cta')?.getAttribute('href')).toBe('https://acme.com/webinar');
+    expect(w.$('.homeEvent time')?.getAttribute('datetime')).toBe(soon);
+  });
+
+  it('draws a block only on the pages it is limited to', async () => {
+    const path = location.pathname;
+    const w = await home(
+      withBlocks([
+        { type: 'card', title: 'Pricing offer', pages: { include: ['/pricing'] } },
+        { type: 'card', title: 'Everywhere but here', pages: { exclude: [path] } },
+        { type: 'card', title: 'Here', pages: { include: [path] } },
+      ]),
+    );
+    expect(w.$$('.homeCard__title').map((t) => t.textContent)).toEqual(['Here']);
+  });
+
+  it('swaps in a page version on the pages it matches, and keeps the default everywhere else', async () => {
+    const path = location.pathname;
+    const pages = (match: string[]) => [
+      { id: 'other', name: 'Checkout', match: ['/checkout/**'], blocks: [{ type: 'status' }] },
+      { id: 'here', name: 'This page', match, blocks: [{ type: 'card', title: 'Page offer' }] },
+    ];
+    const config = (match: string[]) =>
+      ({
+        widget: {
+          home: { blocks: [{ type: 'card', title: 'Default card' }], pages: pages(match) },
+        },
+      }) as unknown as Partial<WidgetConfig>;
+    const matched = await home(config([path]));
+    expect(matched.$$('.homeCard__title').map((t) => t.textContent)).toEqual(['Page offer']);
+    unmount();
+    const elsewhere = await home(config(['/pricing']));
+    expect(elsewhere.$$('.homeCard__title').map((t) => t.textContent)).toEqual(['Default card']);
   });
 });
 
@@ -124,7 +398,7 @@ describe('Home blocks', () => {
 describe('Home greeting', () => {
   it('says hello in plain words, with no emoji', async () => {
     const w = await home();
-    expect(w.text('.panel__title')).toBe('Hi there');
+    expect(w.text('.panel__title')).toBe('Hello from Acme');
     expect(w.text('.panel__header')).not.toMatch(/\p{Extended_Pictographic}/u);
   });
 
@@ -135,11 +409,11 @@ describe('Home greeting', () => {
     );
     w.widget.open();
     await flush(20);
-    expect(w.text('.panel__title')).toBe('Hi Ada');
+    expect(w.text('.panel__title')).toBe('Hello Ada');
 
     await w.widget.reset();
     await flush(20);
-    expect(w.text('.panel__title')).toBe('Hi there');
+    expect(w.text('.panel__title')).toBe('Hello from Acme');
   });
 
   const greeting = (value: unknown) =>
@@ -153,14 +427,14 @@ describe('Home greeting', () => {
       greeting({ title: '', subtitle: '' }),
     ]) {
       const w = await home(config);
-      expect(w.text('.panel__title')).toBe('Hi there');
-      expect(w.text('.panel__subtitle')).toBe('How can we help with Acme?');
+      expect(w.text('.panel__title')).toBe('Hello from Acme');
+      expect(w.text('.panel__subtitle')).toBe('How can we help?');
       unmount();
     }
     // Spaces alone are no greeting either.
     const spaces = await home(greeting({ title: '   ', subtitle: ' ' }));
-    expect(spaces.text('.panel__title')).toBe('Hi there');
-    expect(spaces.text('.panel__subtitle')).toBe('How can we help with Acme?');
+    expect(spaces.text('.panel__title')).toBe('Hello from Acme');
+    expect(spaces.text('.panel__subtitle')).toBe('How can we help?');
   });
 
   it('shows the owner’s own title and subtitle, each on its own', async () => {
@@ -171,11 +445,11 @@ describe('Home greeting', () => {
 
     const titleOnly = await home(greeting({ title: 'Hello', subtitle: '' }));
     expect(titleOnly.text('.panel__title')).toBe('Hello');
-    expect(titleOnly.text('.panel__subtitle')).toBe('How can we help with Acme?');
+    expect(titleOnly.text('.panel__subtitle')).toBe('How can we help?');
     unmount();
 
     const subtitleOnly = await home(greeting({ title: '', subtitle: 'We reply within minutes.' }));
-    expect(subtitleOnly.text('.panel__title')).toBe('Hi there');
+    expect(subtitleOnly.text('.panel__title')).toBe('Hello from Acme');
     expect(subtitleOnly.text('.panel__subtitle')).toBe('We reply within minutes.');
   });
 
@@ -456,5 +730,67 @@ describe('changelog announcements', () => {
     w.widget.open();
     await vi.advanceTimersByTimeAsync(ANNOUNCE_DELAY_MS + 10);
     expect(w.$('.announce--modal')).toBeNull();
+  });
+});
+
+/* ------------------------------------------------- a conversation closed */
+
+describe('a conversation the team closed', () => {
+  const thread = (closed: boolean) => ({
+    id: 'cnv_1',
+    status: closed ? 'resolved' : 'unresolved',
+    mode: 'human',
+    messages: [],
+    ...(closed ? { closed: true } : {}),
+  });
+
+  it('leaves Home, shows as Closed under Messages, and opens there no more', async () => {
+    const w = await mountWidget({
+      config: { support: { human: true } } as Partial<WidgetConfig>,
+      routes: { 'GET /conversations/cnv_1': thread(false) },
+    });
+    w.widget.open({ name: 'chat', conversationId: null });
+    await flush();
+    await w.send('Where are my invoices?');
+
+    w.widget.go({ name: 'home' });
+    await flush(20);
+    expect(pageHtml(w)).toContain('Continue where you left off');
+    expect(w.text('.panel__body .primary')).toBe('Ask something else');
+
+    // A teammate closes it while the visitor is away from the chat.
+    w.server.set('GET /conversations/cnv_1', thread(true));
+    w.server.set('GET /conversations', {
+      items: [
+        {
+          id: 'cnv_1',
+          status: 'unresolved',
+          closed: true,
+          topic: 'Invoices',
+          lastMessageAt: new Date().toISOString(),
+          snippet: '',
+        },
+      ],
+    });
+    w.widget.go({ name: 'help' });
+    await flush();
+    w.widget.go({ name: 'home' });
+    await flush(20);
+    expect(pageHtml(w)).not.toContain('Continue where you left off');
+    expect(w.text('.panel__body .primary')).toBe('Ask a question');
+
+    // Messages lists it, closed, rather than going straight back into it.
+    w.click('#hw-tab-messages');
+    await flush(20);
+    expect(w.widget.store.state.view.name).toBe('messages');
+    expect(pageHtml(w)).toContain('Closed');
+
+    // Reading it, then closing and reopening the panel, lands on Home.
+    w.widget.go({ name: 'chat', conversationId: 'cnv_1' });
+    await flush(20);
+    w.widget.close();
+    w.widget.open();
+    await flush(20);
+    expect(w.widget.store.state.view.name).toBe('home');
   });
 });

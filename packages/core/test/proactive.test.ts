@@ -461,6 +461,29 @@ describe('engagement items', () => {
   });
 });
 
+describe('a chat item’s reply box and sound', () => {
+  it('passes a placeholder for a replyable item and a sound name, and drops anything else', () => {
+    const [item, other] = cleanProactiveItems(
+      [
+        chatItem({
+          placeholder: '  Send   your message…  ',
+          sound: 'pop',
+        } as Partial<ProactiveItem>),
+        chatItem({
+          id: 'quiet_1',
+          replyable: false,
+          placeholder: 'x',
+          sound: '<b>',
+        } as Partial<ProactiveItem>),
+      ],
+      { engage: true },
+    );
+    expect(item).toMatchObject({ placeholder: 'Send your message…', sound: 'pop' });
+    expect(other).not.toHaveProperty('placeholder');
+    expect(other).not.toHaveProperty('sound');
+  });
+});
+
 describe('blocks as a message', () => {
   it('keeps text and media and leaves buttons for the bubble', () => {
     const [item] = cleanProactiveItems(

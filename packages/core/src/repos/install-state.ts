@@ -20,6 +20,7 @@ import { rowsOf } from '../db/rows.js';
 
 const WIDGET_KEY = 'widget_seen';
 const CHECKLIST_KEY = 'checklist';
+const IDENTITY_KEY = 'identity_seen';
 
 /** How often one process refreshes "last seen". The first sighting is always written. */
 const REFRESH_MS = 60 * 60 * 1000;
@@ -34,6 +35,19 @@ export interface WidgetSighting {
   firstPage: string | null;
   lastSeenAt: Date;
   lastPage: string | null;
+}
+
+/**
+ * How signed identify tokens are going: the last one HelpWell accepted and
+ * the last one it turned down, with why, so the install page can say which.
+ */
+export interface IdentitySighting {
+  lastOkAt: Date | null;
+  lastOkPage: string | null;
+  lastErrorAt: Date | null;
+  lastErrorPage: string | null;
+  /** An `IdentityRejection` (api/identity.ts): signature, expired, malformed… */
+  lastError: string | null;
 }
 
 export interface ChecklistState {
@@ -78,6 +92,75 @@ export async function noteWidgetSeen(
   } catch {
     // A sighting is a nicety for the checklist. The widget's config must load.
   }
+}
+
+/** When each database last had an accepted token written by this process. */
+const lastIdentityOk = new WeakMap<Db, number>();
+/** The last rejection written per database, and when, so a new reason is written at once. */
+const lastIdentityError = new WeakMap<Db, { at: number; reason: string }>();
+
+/** Each outcome is refreshed at most once a minute per process, so a new secret shows soon. */
+const IDENTITY_REFRESH_MS = 60 * 1000;
+
+/**
+ * Record how an identify call went. Written from the identify route, so like
+ * the widget sighting it costs at most one small write a minute, and
+ * never throws into the request. A change of outcome (or of reason) is always
+ * written, so the install page never shows a fixed problem as current.
+ */
+export async function noteIdentity(
+  db: Db,
+  request: Request,
+  outcome: { ok: true } | { ok: false; reason: string },
+  options: { now?: Date } = {},
+): Promise<void> {
+  try {
+    const now = options.now ?? new Date();
+    const time = now.getTime();
+    const ok = lastIdentityOk.get(db);
+    const failed = lastIdentityError.get(db);
+    if (outcome.ok) {
+      const changed = failed !== undefined && (ok === undefined || failed.at > ok);
+      if (!changed && ok !== undefined && time - ok < IDENTITY_REFRESH_MS) return;
+      lastIdentityOk.set(db, time);
+    } else {
+      const changed =
+        failed === undefined ||
+        failed.reason !== outcome.reason ||
+        (ok !== undefined && ok > failed.at);
+      if (!changed && time - failed.at < IDENTITY_REFRESH_MS) return;
+      lastIdentityError.set(db, { at: time, reason: outcome.reason });
+    }
+    const at = now.toISOString();
+    const page = pageOf(request);
+    const value = JSON.stringify(
+      outcome.ok
+        ? { lastOkAt: at, lastOkPage: page }
+        : { lastErrorAt: at, lastErrorPage: page, lastError: outcome.reason.slice(0, 40) },
+    );
+    await db.execute(sql`
+      INSERT INTO helpwell.install_state (key, value, updated_at)
+      VALUES (${IDENTITY_KEY}, ${value}::jsonb, ${at})
+      ON CONFLICT (key) DO UPDATE
+        SET value = helpwell.install_state.value || ${value}::jsonb, updated_at = ${at}
+    `);
+  } catch {
+    // Only the install page reads this. Sign-in itself must not fail over it.
+  }
+}
+
+/** The last accepted and last rejected identify token, or null when none has arrived. */
+export async function identitySighting(db: Db): Promise<IdentitySighting | null> {
+  const value = await read(db, IDENTITY_KEY);
+  if (!value) return null;
+  const text = (key: string) => (typeof value[key] === 'string' ? (value[key] as string) : null);
+  return {
+    lastOkAt: dateOf(value.lastOkAt),
+    lastOkPage: text('lastOkPage'),
+    lastErrorAt: dateOf(value.lastErrorAt),
+    lastErrorPage: text('lastErrorPage'),
+    lastError: text('lastError'),
+  };
 }
 
 /** The widget's first and latest sighting, or null when it has never loaded. */

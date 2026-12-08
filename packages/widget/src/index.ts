@@ -5,6 +5,7 @@
  * exported so a single-page app can control it directly.
  */
 
+import { type HomeBlockRenderer, registerHomeBlock } from './components/home-blocks.js';
 import type { FormsListener } from './forms/runtime.js';
 import { Widget, type WidgetOptions } from './widget.js';
 
@@ -124,6 +125,11 @@ export function dispatch(widget: Widget, method: string, args: unknown[]): void 
       void widget.reset().catch(() => {
         // The local state is cleared either way; the cookie goes next time.
       });
+      break;
+    case 'registerHomeBlock':
+      // A Custom block's renderer, from the site's own code (Home → Custom code block).
+      if (typeof args[0] === 'string' && typeof args[1] === 'function')
+        registerHomeBlock(args[0], args[1] as HomeBlockRenderer);
       break;
     case 'track':
       widget.track(String(args[0] ?? ''), args[1] as Record<string, unknown> | undefined);

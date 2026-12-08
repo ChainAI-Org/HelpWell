@@ -104,3 +104,18 @@ describe('values from settings', () => {
     expect(safeHttpUrl(42)).toBeNull();
   });
 });
+
+describe('launcher badge', () => {
+  const rule = widgetStyles(defaults).match(/\.launcher__badge \{[^}]*\}/)?.[0] ?? '';
+
+  it('keeps the same white ring and red in both panel themes', () => {
+    // It sits on the host page, so a theme token made a black ring and a
+    // pale salmon badge whenever the visitor's device was dark.
+    expect(rule).not.toMatch(/var\(--hw-(ground|bad|surface|ink)/);
+    expect(rule).toContain('0 0 0 2px #fff');
+  });
+
+  it('sets its own line box so the count sits in the middle', () => {
+    expect(rule).toMatch(/height: 20px;[\s\S]*line-height: 20px;/);
+  });
+});

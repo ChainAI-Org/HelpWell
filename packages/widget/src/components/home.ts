@@ -13,16 +13,35 @@
  * one.
  */
 
+import type { HomePageVersion } from '../api.js';
 import type { ViewContext } from '../context.js';
 import { h } from '../dom.js';
+import { matchPath } from '../state.js';
 import { page } from './common.js';
 import { DEFAULT_HOME_BLOCKS, renderHomeBlock } from './home-blocks.js';
 import { supportEmailLine, supportEmailOf } from './support-email.js';
 
 export { searchBox } from './home-blocks.js';
 
+/** The first page version whose pages include this one, or none: the default Home screen. */
+export function pageVersionFor(
+  versions: HomePageVersion[] | undefined,
+  path: string,
+): HomePageVersion | null {
+  if (!Array.isArray(versions)) return null;
+  return (
+    versions.find((version) => (version.match ?? []).some((pattern) => matchPath(pattern, path))) ??
+    null
+  );
+}
+
 export function homeView(context: ViewContext): HTMLElement {
-  const configured = context.state.config?.widget.home?.blocks;
+  const home = context.state.config?.widget.home;
+  const forced = context.state.homeVersion;
+  const version = forced
+    ? (home?.pages?.find((page) => page.id === forced) ?? null)
+    : pageVersionFor(home?.pages, location.pathname);
+  const configured = version ? version.blocks : home?.blocks;
   // An older server sends no blocks at all: Home as it always was.
   const blocks = Array.isArray(configured) ? configured : DEFAULT_HOME_BLOCKS;
   const drawn = blocks.map((block) => renderHomeBlock(block, context));

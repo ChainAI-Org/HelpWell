@@ -24,6 +24,7 @@ const SCREENS = [
   '/settings?tab=general',
   '/settings?tab=agent',
   '/settings?tab=widget',
+  '/settings?tab=status',
   '/settings?tab=knowledge',
   '/settings?tab=changelog',
   '/settings?tab=data',
@@ -134,6 +135,11 @@ test('editing an engagement updates its live preview, and saving keeps the edit'
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page).toHaveURL(/\/engage\/modal-whats-new\?saved=1/);
   await expect(page.locator('[data-ek-status]')).toHaveText('Saved just now');
+  // The Save button on the page that comes back says so itself, then reads Save changes again.
+  const save = page.getByRole('button', { name: 'Save changes' });
+  await expect(save.locator('.db-flash-done')).toHaveText('Saved!');
+  await expect(save).toHaveClass(/db-flash--done/);
+  await expect(save).toHaveText('Save changes', { timeout: 5000 });
 
   // Read straight back through the API, which the widget reads too: the
   // dashboard's save is what its very next request sees, with no wait.

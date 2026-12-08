@@ -93,6 +93,27 @@ function attributes(page: string, name: string): string[] {
   return [...page.matchAll(new RegExp(`${name}="([^"]+)"`, 'g'))].map((match) => match[1]!);
 }
 
+/**
+ * Radios that save several settings in one change (the help center theme
+ * and its layout): their path is an object, and their value a JSON object
+ * of the settings under it.
+ */
+function objectPatches(page: string): { path: string; value: Record<string, unknown> }[] {
+  return [
+    ...page.matchAll(
+      /<input type="radio"[^>]*value="([^"]*)" data-patch="([^"]+)" data-patch-type="json"/g,
+    ),
+  ]
+    .map(([, value, path]) => ({
+      path: path!,
+      value: JSON.parse(value!.replace(/&quot;/g, '"').replace(/&amp;/g, '&')) as unknown,
+    }))
+    .filter(
+      (entry): entry is { path: string; value: Record<string, unknown> } =>
+        typeof entry.value === 'object' && entry.value !== null && !Array.isArray(entry.value),
+    );
+}
+
 beforeAll(async () => {
   db = (await freshDb()).db;
   await new SettingsStore(db).update({ product: { name: 'Acme' } });
@@ -124,7 +145,7 @@ describe('settings coverage', () => {
       'agent.tools.searchDocs',
       'widget.home.blocks',
       'widget.status.mode',
-      'widget.media.inlineVideo',
+      'widget.preChat.requireWorkEmail',
       'agent.abuse.turnstileSiteKey',
       'webhooks',
     ]) {
@@ -160,12 +181,31 @@ describe('settings coverage', () => {
 
   it('points every control at a setting that exists', () => {
     const stale: string[] = [];
+    let objects = 0;
+    const defaults = parseSettings({});
     for (const [screen, page] of pages) {
+      // A control saving an object names a leaf for each key it sends, and validates.
+      const grouped = new Set<string>();
+      for (const { path, value } of objectPatches(page)) {
+        grouped.add(path);
+        objects++;
+        for (const key of Object.keys(value)) {
+          if (!LEAVES.includes(`${path}.${key}`)) stale.push(`${screen}: ${path}.${key}`);
+        }
+        const patch = path
+          .split('.')
+          .reduceRight<unknown>((inner, key) => ({ [key]: inner }), value);
+        expect(
+          () => mergeSettings(defaults, patch),
+          `${path} = ${JSON.stringify(value)}`,
+        ).not.toThrow();
+      }
       for (const path of [...attributes(page, 'data-patch'), ...attributes(page, 'data-setting')]) {
-        if (!LEAVES.includes(path)) stale.push(`${screen}: ${path}`);
+        if (!LEAVES.includes(path) && !grouped.has(path)) stale.push(`${screen}: ${path}`);
       }
     }
     expect(stale).toEqual([]);
+    expect(objects).toBeGreaterThanOrEqual(24);
   });
 
   it('says config-only where it says it, in the words the rule asks for', () => {

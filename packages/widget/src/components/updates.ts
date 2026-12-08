@@ -173,11 +173,7 @@ export function entryView(context: ViewContext, id: string): HTMLElement {
     .changelogEntry(id, context.signal)
     .then((entry) => {
       const body = h('div', { class: 'article__body' });
-      body.appendChild(
-        renderRich(entry.body, {
-          inlineVideo: context.state.config?.widget.media?.inlineVideo === true,
-        }),
-      );
+      body.appendChild(renderRich(entry.body));
 
       replace(
         content,

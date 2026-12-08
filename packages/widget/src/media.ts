@@ -14,11 +14,11 @@
  *   - Images must be https (or on this page's own origin, or the widget's
  *     own API, which a dev server may run on plain http), get lazy loading,
  *     always have alt text, and open in a lightbox on click. GIFs are images.
- *   - YouTube, Vimeo, Loom and Wistia stay the renderer's link cards by
- *     default, because the widget runs under the host page's CSP and a
- *     player's cookies are not ours to bring. With `widget.media.inlineVideo`
- *     on they become click-to-load players instead (YouTube from its
- *     no-cookie domain). A Wistia link inside a sentence, which the renderer
+ *   - YouTube, Vimeo, Loom and Wistia become click-to-load cards that play
+ *     where they sit (YouTube from its no-cookie domain); nothing loads from
+ *     the provider until the click. The widget runs under the host page's
+ *     CSP, so a player that CSP refuses turns its card into a link to the
+ *     provider's own page. A Wistia link inside a sentence, which the renderer
  *     leaves as an image, is caught here too and never loads as one.
  */
 
@@ -27,11 +27,16 @@ import { h, svg } from './dom.js';
 import { icons } from './icons.js';
 
 export interface RichOptions {
-  /** Play YouTube, Vimeo, Loom and Wistia in place, after a click. */
+  /**
+   * Play YouTube, Vimeo, Loom and Wistia in place, after a click. On unless
+   * set to false: a video is always a card that plays where it sits, and
+   * becomes a link to the provider's page when the host page's CSP refuses
+   * the player.
+   */
   inlineVideo?: boolean;
 }
 
-interface Player {
+export interface Player {
   provider: 'youtube' | 'vimeo' | 'loom' | 'wistia';
   /** The player URL, built from an id this code extracted and checked. */
   src: string;
@@ -80,7 +85,7 @@ export function enhanceMedia(root: ParentNode, options: RichOptions = {}): void 
     const embed = videoEmbed(link?.getAttribute('href') ?? '');
     if (!link || !embed || embed.provider === 'file') continue;
     const label = card.querySelector('span')?.textContent?.trim() || 'Video';
-    if (options.inlineVideo) {
+    if (options.inlineVideo !== false) {
       card.replaceWith(
         videoFacade({ provider: embed.provider, src: embed.src, url: embed.url }, label),
       );
@@ -100,11 +105,12 @@ function enhanceImage(img: HTMLImageElement, options: RichOptions): void {
     const label = alt || 'Video';
     const paragraph = img.parentElement;
     const alone = paragraph?.tagName === 'P' && paragraph.childNodes.length === 1;
-    const replacement = options.inlineVideo
-      ? videoFacade(wistia, label)
-      : alone
-        ? videoCard(wistia, label)
-        : h('a', { href: wistia.url, target: '_blank', rel: 'noopener noreferrer', text: label });
+    const replacement =
+      options.inlineVideo !== false
+        ? videoFacade(wistia, label)
+        : alone
+          ? videoCard(wistia, label)
+          : h('a', { href: wistia.url, target: '_blank', rel: 'noopener noreferrer', text: label });
     if (alone && paragraph) paragraph.replaceWith(replacement);
     else img.replaceWith(replacement);
     return;
@@ -218,6 +224,18 @@ export function videoFacade(player: Player, label: string): HTMLElement {
     h('span', { class: 'hw-video__via', text: PROVIDER_NAME[player.provider] }),
   );
   play.addEventListener('click', () => {
+    // A host page whose Content-Security-Policy does not allow the player: the frame is
+    // refused, so the card becomes a link to the provider's own page instead.
+    const origin = new URL(player.src).origin;
+    const refused = (event: SecurityPolicyViolationEvent) => {
+      if (!String(event.blockedURI || '').startsWith(origin)) return;
+      document.removeEventListener('securitypolicyviolation', refused);
+      const link = videoLinkCard(player, label);
+      figure.replaceWith(link);
+      link.querySelector<HTMLElement>('a')?.focus();
+    };
+    document.addEventListener('securitypolicyviolation', refused);
+    setTimeout(() => document.removeEventListener('securitypolicyviolation', refused), 10_000);
     const frame = h(
       'div',
       { class: 'hw-video__frame' },
@@ -234,6 +252,26 @@ export function videoFacade(player: Player, label: string): HTMLElement {
   });
   figure.appendChild(play);
   return figure;
+}
+
+/**
+ * The facade's look as a plain link to the provider's own player, for when
+ * videos do not play in the panel. Nothing loads from the provider here either.
+ */
+export function videoLinkCard(player: Player, label: string): HTMLElement {
+  const link = h('a', {
+    class: 'hw-video__play',
+    href: player.url,
+    target: '_blank',
+    rel: 'noopener noreferrer',
+    'aria-label': `Watch on ${PROVIDER_NAME[player.provider]}: ${label}`,
+  });
+  link.append(
+    h('span', { class: 'hw-video__icon' }, svg(PLAY_ICON)),
+    h('span', { class: 'hw-video__label', text: label }),
+    h('span', { class: 'hw-video__via', text: `Watch on ${PROVIDER_NAME[player.provider]}` }),
+  );
+  return h('figure', { class: 'hw-video', 'data-provider': player.provider }, link);
 }
 
 /** The player URL with autoplay on, since the click was the visitor asking to play. */

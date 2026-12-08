@@ -16,7 +16,8 @@
 import { ApiError } from '../api.js';
 import type { ViewContext } from '../context.js';
 import { h, replace } from '../dom.js';
-import { setError } from './prechat.js';
+import { WORK_EMAIL_MESSAGE, workEmailProblem } from '../work-email.js';
+import { nameBoxes, setError } from './prechat.js';
 
 export interface EmailCardOptions {
   context: ViewContext;
@@ -41,15 +42,14 @@ export function emailCard(options: EmailCardOptions): EmailCard {
   let drawn: 'form' | 'done' | null = null;
   let shownEmail: string | null = null;
   const reasonEl = h('p', { class: 'emailCard__reason' });
-  const reason = () =>
-    options.reason?.() ||
-    "We'll only use it for this conversation. If you stay, the reply shows up right here.";
-
+  // Only the agent's own words: the consent line under the boxes says what the address is for.
+  const reason = () => options.reason?.() || '';
   function sync(): void {
     const email = context.state.contact.email;
     const want = email && !editing ? 'done' : 'form';
     // The ask can change under a form someone is typing in; only its words move.
     reasonEl.textContent = reason();
+    reasonEl.hidden = !reasonEl.textContent;
     if (want === drawn && (want === 'form' || email === shownEmail)) return;
     drawn = want;
     shownEmail = email;
@@ -94,20 +94,9 @@ export function emailCard(options: EmailCardOptions): EmailCard {
     );
     form.appendChild(reasonEl);
 
-    let nameInput: HTMLInputElement | null = null;
-    if (preChat?.fields.includes('name')) {
-      nameInput = h('input', {
-        class: 'field__input',
-        type: 'text',
-        name: 'name',
-        autocomplete: 'name',
-        'aria-label': 'Your name',
-        placeholder: 'Your name',
-      });
-      if (known.name) nameInput.value = known.name;
-      form.appendChild(h('label', { class: 'field' }, nameInput));
-    }
-
+    // Name, or first and last name side by side, as Chat → What to ask for says.
+    const names = nameBoxes(preChat?.fields ?? [], known.name);
+    if (names) form.appendChild(names.el);
     const emailInput = h('input', {
       class: 'field__input',
       type: 'email',
@@ -116,7 +105,7 @@ export function emailCard(options: EmailCardOptions): EmailCard {
       inputmode: 'email',
       required: true,
       'aria-label': 'Email',
-      placeholder: 'you@example.com',
+      placeholder: preChat?.requireWorkEmail ? 'you@company.com' : 'you@example.com',
     });
     if (known.email) emailInput.value = known.email;
     const emailWrap = h('label', { class: 'field' }, emailInput);
@@ -155,7 +144,11 @@ export function emailCard(options: EmailCardOptions): EmailCard {
         setError(emailWrap, 'That does not look like an email address.');
         return;
       }
-      void save(email, nameInput?.value.trim() || undefined, submit, emailWrap);
+      if (preChat?.requireWorkEmail && workEmailProblem(email)) {
+        setError(emailWrap, WORK_EMAIL_MESSAGE);
+        return;
+      }
+      void save(email, names?.value() || undefined, submit, emailWrap);
     });
 
     replace(el, form);

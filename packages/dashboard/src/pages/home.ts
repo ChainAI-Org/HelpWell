@@ -144,7 +144,8 @@ function stepBody(
     origin: view.origin,
     productName: settings.product.name,
     // What the site's CSP has to allow depends on what is switched on.
-    inlineVideo: settings.widget.media.inlineVideo,
+    // Videos always play in the widget now, so the policy always allows the players.
+    inlineVideo: true,
     botCheck: settings.agent.abuse.botCheck === 'turnstile',
   };
   const docsDir = view.facts.docsDir;

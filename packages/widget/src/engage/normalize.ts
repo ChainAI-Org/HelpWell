@@ -9,6 +9,7 @@
  * make sense of is null, and is not shown.
  */
 
+import { isAlertSound } from '@helpwell/ui';
 import type {
   Block,
   ButtonAction,
@@ -48,6 +49,7 @@ export function normalizeEngagement(input: unknown): Engagement | null {
     triggers: triggers(input),
     priority: num(input.priority, 0),
     dismissible: bool(input.dismissible, true),
+    sound: isAlertSound(input.sound) ? input.sound : null,
   };
 
   switch (input.kind) {

@@ -85,9 +85,26 @@ export function absoluteMarkdownMedia(
   });
 }
 
+/** Home blocks as the widget draws them: a card's image and Markdown media, absolute. */
+function absoluteHomeBlocks(
+  blocks: WidgetSettings['home']['blocks'],
+  base: PublicBase,
+): WidgetSettings['home']['blocks'] {
+  return blocks.map((block) =>
+    block.type === 'card' || block.type === 'event'
+      ? {
+          ...block,
+          image: absoluteOptionalUrl(block.image, base),
+          body: absoluteMarkdownMedia(block.body, base),
+        }
+      : block,
+  );
+}
+
 /**
  * The widget's settings as `/config` sends them: the launcher icon, the
- * background pattern image and each Home card's image and body absolute.
+ * background pattern image and each Home card's image and body absolute, page
+ * versions included.
  */
 export function absoluteWidgetSettings(
   widget: WidgetSettings,
@@ -103,15 +120,11 @@ export function absoluteWidgetSettings(
     },
     home: {
       ...widget.home,
-      blocks: widget.home.blocks.map((block) =>
-        block.type === 'card'
-          ? {
-              ...block,
-              image: absoluteOptionalUrl(block.image, base),
-              body: absoluteMarkdownMedia(block.body, base),
-            }
-          : block,
-      ),
+      blocks: absoluteHomeBlocks(widget.home.blocks, base),
+      pages: (widget.home.pages ?? []).map((version) => ({
+        ...version,
+        blocks: absoluteHomeBlocks(version.blocks, base),
+      })),
     },
   };
 }

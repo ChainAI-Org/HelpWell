@@ -435,12 +435,7 @@ function mountEmbed(
             void host.api
               .changelogEntry(entry.id)
               .then((detail) => {
-                replace(
-                  body,
-                  renderRich(detail.body, {
-                    inlineVideo: host.store.state.config?.widget.media?.inlineVideo === true,
-                  }),
-                );
+                replace(body, renderRich(detail.body));
                 toggle.querySelector('.feed__new')?.remove();
                 noteSeen(host.store, [entry.id]);
                 return host.api.markRead(entry.id);

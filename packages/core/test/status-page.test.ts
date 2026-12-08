@@ -229,7 +229,10 @@ describe('settings', () => {
       { type: 'updates', title: "What's new", count: 3 },
       { type: 'status' },
     ]);
-    expect(defaultSettings().widget.media.inlineVideo).toBe(false);
+    // Videos have no setting: they always play where they sit, and an old saved one is dropped.
+    expect(parseSettings({ widget: { media: { inlineVideo: true } } }).widget).not.toHaveProperty(
+      'media',
+    );
     expect(defaultSettings().widget.status).toEqual({
       mode: 'auto',
       level: 'operational',

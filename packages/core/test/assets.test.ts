@@ -20,7 +20,10 @@ beforeAll(async () => {
     db: handle.db,
     basePath: '/api/helpwell',
     assets: {
-      'loader.js': { body: 'console.log("loader")', type: 'text/javascript; charset=utf-8' },
+      'loader.js': {
+        body: 'console.log("loader", "__HELPWELL_WIDGET_VERSION__")',
+        type: 'text/javascript; charset=utf-8',
+      },
       'widget.js': { body: new TextEncoder().encode('/* bundle */'), type: 'text/javascript' },
     },
   });
@@ -34,12 +37,30 @@ const get = (path: string, method = 'GET') =>
   handler(new Request(`http://localhost${path}`, { method }));
 
 describe('assets', () => {
-  it('serves a string body with its content type and a day of cache', async () => {
+  it('serves the loader with the bundle version written in, cached briefly and revalidated', async () => {
     const response = await get('/api/helpwell/assets/loader.js');
     expect(response.status).toBe(200);
-    expect(await response.text()).toBe('console.log("loader")');
+    const bundle = await get('/api/helpwell/assets/widget.js');
+    const version = bundle.headers.get('etag')!.replaceAll('"', '');
+    expect(version).toMatch(/^[0-9a-f]{12}$/);
+    expect(await response.text()).toBe(`console.log("loader", "${version}")`);
     expect(response.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
-    expect(response.headers.get('cache-control')).toContain('max-age=86400');
+    expect(response.headers.get('cache-control')).toBe('public, max-age=300, must-revalidate');
+
+    // Unchanged since the browser last had it: a 304, nothing sent again.
+    const again = await handler(
+      new Request('http://localhost/api/helpwell/assets/loader.js', {
+        headers: { 'if-none-match': response.headers.get('etag')! },
+      }),
+    );
+    expect(again.status).toBe(304);
+
+    // Asked for by its version, as the loader asks, the bundle is cached for good.
+    const pinned = await get(`/api/helpwell/assets/widget.js?v=${version}`);
+    expect(pinned.headers.get('cache-control')).toContain('immutable');
+    // An old version's name gets the current file, not cached for good.
+    const old = await get('/api/helpwell/assets/widget.js?v=000000000000');
+    expect(old.headers.get('cache-control')).not.toContain('immutable');
   });
 
   it('serves a byte body too, so a built bundle need not be decoded first', async () => {

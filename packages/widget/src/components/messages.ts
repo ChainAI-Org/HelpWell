@@ -1,9 +1,16 @@
 /** The Messages tab: every conversation this visitor has had. */
 
+import type { ConversationSummary } from '../api.js';
 import type { ViewContext } from '../context.js';
 import { h, replace } from '../dom.js';
 import { skeletonSwap } from '../skeleton.js';
 import { empty, iconEl, page, relativeTime, row, skeletonCards } from './common.js';
+
+/** Closed by the team, answered by the agent, or still going. */
+function statusLabel(conversation: ConversationSummary): string {
+  if (conversation.closed) return 'Closed';
+  return conversation.status === 'resolved' ? 'Resolved' : 'Open';
+}
 
 export function messagesView(context: ViewContext): HTMLElement {
   const list = h('div', { class: 'rowlist' });
@@ -43,7 +50,7 @@ export function messagesView(context: ViewContext): HTMLElement {
           ...items.map((conversation) =>
             row({
               title: conversation.topic ?? conversation.snippet.slice(0, 60) ?? 'Conversation',
-              sub: `${conversation.status === 'resolved' ? 'Resolved' : 'Open'} · ${relativeTime(conversation.lastMessageAt)}`,
+              sub: `${statusLabel(conversation)} · ${relativeTime(conversation.lastMessageAt)}`,
               onClick: () => context.go({ name: 'chat', conversationId: conversation.id }),
             }),
           ),

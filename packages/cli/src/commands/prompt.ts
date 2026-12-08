@@ -240,7 +240,8 @@ export function readPromptFacts(cwd: string): PromptFacts {
     appUrl: config.appUrl,
     docs: config.docs,
     screenshots: config.screenshots.dir,
-    inlineVideo: settings.widget.media.inlineVideo,
+    // Videos always play inline in the widget now.
+    inlineVideo: true,
     botCheck: settings.agent.abuse.botCheck === 'turnstile',
     repo: settings.changelog.repo.trim() || githubRemote(root),
     support: config.support ?? null,

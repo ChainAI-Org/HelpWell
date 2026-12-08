@@ -189,6 +189,12 @@ const base = {
   priority: z.number().int().min(0).max(100).default(0),
   /** Whether the visitor may close it without doing what it asks. */
   dismissible: z.boolean().default(true),
+  /** A short sound it plays as it appears (`ALERT_SOUNDS` in @helpwell/ui), or none. */
+  sound: z
+    .string()
+    .regex(/^[a-z]{2,16}$/)
+    .nullable()
+    .default(null),
 };
 
 export const slideSchema = z.object({ blocks: blocksSchema.default([]) });

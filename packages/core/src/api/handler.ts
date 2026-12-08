@@ -19,6 +19,7 @@
  * one handler per install without them meeting.
  */
 
+import { createHash } from 'node:crypto';
 import {
   DEFAULT_SCREENSHOTS,
   resolveMediaDirs,
@@ -130,7 +131,10 @@ export function createHelpWellHandler(input: HelpWellConfig): HelpWellHandler {
       return withCors(methodNotAllowed(request.method, path, ['GET']), allowOrigin);
     }
     if (path.startsWith('/assets/') && (request.method === 'GET' || request.method === 'HEAD')) {
-      return withCors(staticAsset(assets[path.slice('/assets/'.length)]), allowOrigin);
+      return withCors(
+        staticAsset(servedAsset(assets, path.slice('/assets/'.length)), request),
+        allowOrigin,
+      );
     }
     const mediaFile = /^\/(screenshots|media)\/(.+)$/.exec(path);
     if (mediaFile && (request.method === 'GET' || request.method === 'HEAD')) {
@@ -294,14 +298,51 @@ interface ServableAsset {
   type: string;
 }
 
+/** The first 12 hex digits of a file's SHA-256, worked out once per file. */
+const assetHashes = new WeakMap<ServableAsset, string>();
+function assetHash(asset: ServableAsset): string {
+  let hash = assetHashes.get(asset);
+  if (!hash) {
+    hash = createHash('sha256').update(asset.body).digest('hex').slice(0, 12);
+    assetHashes.set(asset, hash);
+  }
+  return hash;
+}
+
+/** Where the loader names the bundle's version, filled in as it is served. */
+const WIDGET_VERSION_MARK = '__HELPWELL_WIDGET_VERSION__';
+const versionedLoaders = new WeakMap<ServableAsset, ServableAsset>();
+
+/**
+ * The file asked for. The loader goes out with the bundle's version written in, so it asks for
+ * `widget.js?v=<hash>`: that name never holds anything else, so the bundle is cached for good
+ * and a new release is fetched the first time a page loads the (briefly cached) loader after it.
+ */
+function servedAsset(
+  assets: Record<string, ServableAsset>,
+  name: string,
+): ServableAsset | undefined {
+  const asset = assets[name];
+  const bundle = assets['widget.js'];
+  if (!asset || !bundle || !/^loader(\.min)?\.js$/.test(name)) return asset;
+  let versioned = versionedLoaders.get(asset);
+  if (!versioned) {
+    const text = typeof asset.body === 'string' ? asset.body : new TextDecoder().decode(asset.body);
+    versioned = { ...asset, body: text.split(WIDGET_VERSION_MARK).join(assetHash(bundle)) };
+    versionedLoaders.set(asset, versioned);
+  }
+  return versioned;
+}
+
 /**
  * A static file, or a 404 that says which name would have worked.
  *
- * The widget bundle changes only when the package is upgraded, and its file
- * names do not change with it, so it is cached for a day and revalidated
- * rather than cached forever.
+ * The file names stay the same from release to release, so they are cached for five minutes and
+ * then revalidated by their hash (an unchanged file is a 304). Asked for by that hash
+ * (`?v=<hash>`, as the loader asks for the bundle) a file is cached for a year. Fonts change
+ * only with a release of their own and keep a day.
  */
-function staticAsset(asset: ServableAsset | undefined): Response {
+function staticAsset(asset: ServableAsset | undefined, request: Request): Response {
   if (!asset) {
     return errorResponse(
       new HelpWellError('not_found', 'No such asset', {
@@ -310,15 +351,25 @@ function staticAsset(asset: ServableAsset | undefined): Response {
       }),
     );
   }
+  const hash = assetHash(asset);
+  const font = asset.type.startsWith('font/');
+  const pinned = new URL(request.url).searchParams.get('v') === hash;
   const headers: Record<string, string> = {
     'content-type': asset.type,
-    'cache-control': 'public, max-age=86400, must-revalidate',
+    'cache-control': pinned
+      ? 'public, max-age=31536000, immutable'
+      : font
+        ? 'public, max-age=86400, must-revalidate'
+        : 'public, max-age=300, must-revalidate',
+    etag: `"${hash}"`,
     'cross-origin-resource-policy': 'cross-origin',
   };
   // A browser only uses a font from another origin when CORS says it may,
   // and the widget's fonts are public files (widgetAssets() carries them).
-  if (asset.type.startsWith('font/')) headers['access-control-allow-origin'] = '*';
-  return new Response(asset.body, { status: 200, headers });
+  if (font) headers['access-control-allow-origin'] = '*';
+  if (request.headers.get('if-none-match') === headers.etag)
+    return new Response(null, { status: 304, headers });
+  return new Response(request.method === 'HEAD' ? null : asset.body, { status: 200, headers });
 }
 
 function preflight(allowOrigin: string | null): Response {

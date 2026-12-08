@@ -11,6 +11,7 @@
 
 import type { WidgetConfig } from '../api.js';
 import { h } from '../dom.js';
+import { WORK_EMAIL_MESSAGE, workEmailProblem } from '../work-email.js';
 
 export interface PreChatDetails {
   email?: string;
@@ -38,9 +39,8 @@ export function preChatForm(
     }),
   );
 
-  if (settings.fields.includes('name')) {
-    fields.set('name', field(form, 'name', 'Your name', 'text', 'name'));
-  }
+  const names = nameBoxes(settings.fields, null, true);
+  if (names) form.appendChild(names.el);
   if (settings.fields.includes('email')) {
     fields.set('email', field(form, 'email', 'Email', 'email', 'email'));
   }
@@ -80,6 +80,9 @@ export function preChatForm(
       } else if (value && !isEmail(value)) {
         setError(email.wrap, 'That does not look like an email address.');
         valid = false;
+      } else if (value && settings.requireWorkEmail && workEmailProblem(value)) {
+        setError(email.wrap, WORK_EMAIL_MESSAGE);
+        valid = false;
       } else {
         setError(email.wrap, null);
       }
@@ -94,7 +97,7 @@ export function preChatForm(
 
     onDone({
       email: fields.get('email')?.input.value.trim() || undefined,
-      name: fields.get('name')?.input.value.trim() || undefined,
+      name: names?.value() || undefined,
       firstMessage: message.value.trim(),
     });
   });
@@ -126,6 +129,49 @@ function field(
   input.addEventListener('input', () => setError(wrap, null));
   form.appendChild(wrap);
   return { wrap, input };
+}
+
+/**
+ * The name boxes the settings ask for: one "Your name", or first and last
+ * name side by side, read back as one name. Null when no name is asked for.
+ */
+export function nameBoxes(
+  wanted: readonly string[],
+  known: string | null,
+  labelled = false,
+): { el: HTMLElement; value(): string } | null {
+  const box = (name: string, label: string, autocomplete: string, value: string) => {
+    const input = h('input', {
+      class: 'field__input',
+      type: 'text',
+      name,
+      autocomplete,
+      maxlength: '60',
+      'aria-label': label,
+      ...(labelled ? {} : { placeholder: label }),
+    });
+    if (value) input.value = value;
+    const wrap = h(
+      'label',
+      { class: 'field' },
+      labelled ? h('span', { class: 'field__label', text: label }) : null,
+      input,
+    );
+    return { wrap, input };
+  };
+  if (wanted.includes('first_name') || wanted.includes('last_name')) {
+    const [first = '', ...rest] = (known ?? '').trim().split(/\s+/);
+    const firstBox = box('given-name', 'First name', 'given-name', first);
+    const lastBox = box('family-name', 'Last name', 'family-name', rest.join(' '));
+    return {
+      el: h('div', { class: 'fieldRow' }, firstBox.wrap, lastBox.wrap),
+      value: () =>
+        [firstBox.input.value.trim(), lastBox.input.value.trim()].filter(Boolean).join(' '),
+    };
+  }
+  if (!wanted.includes('name')) return null;
+  const one = box('name', 'Your name', 'name', known ?? '');
+  return { el: one.wrap, value: () => one.input.value.trim() };
 }
 
 /** Add or remove a validation message. Adding it re-triggers the animation. */

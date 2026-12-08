@@ -68,6 +68,10 @@ export interface CleanProactiveChat {
   display: 'bubble' | 'messenger';
   /** When it appears: whichever happens first. Page load, when the extension named none. */
   triggers: Trigger[];
+  /** The reply box's placeholder, when the extension set one. */
+  placeholder?: string;
+  /** A short sound it plays as it appears (`ALERT_SOUNDS` in @helpwell/ui). */
+  sound?: string;
 }
 
 export interface CleanProactiveEngagement {
@@ -128,6 +132,12 @@ function cleanItem(entry: unknown, options: CleanOptions): CleanProactiveItem | 
     const triggers = chatTriggers(entry);
     if (!triggers) return null;
     const avatar = typeof sender.avatarUrl === 'string' ? sender.avatarUrl.trim() : '';
+    const placeholder =
+      replyable && typeof entry.placeholder === 'string'
+        ? entry.placeholder.replace(/\s+/g, ' ').trim().slice(0, 80)
+        : '';
+    const sound =
+      typeof entry.sound === 'string' && /^[a-z]{2,16}$/.test(entry.sound) ? entry.sound : '';
     return {
       kind: 'chat',
       id,
@@ -140,6 +150,8 @@ function cleanItem(entry: unknown, options: CleanOptions): CleanProactiveItem | 
       replyable,
       display: entry.display === 'messenger' ? 'messenger' : 'bubble',
       triggers,
+      ...(placeholder ? { placeholder } : {}),
+      ...(sound ? { sound } : {}),
     };
   }
 

@@ -36,9 +36,16 @@ export interface State {
   identified: boolean;
   /** What Home greets an identified visitor by, when the host app said. */
   firstName: string | null;
+  /** The other fields the greeting names (`company`…), for that visitor. */
+  greetingFields: Record<string, string> | null;
   unread: number;
 
   conversationId: string | null;
+  /**
+   * The team closed `conversationId`. Home then offers a new question rather
+   * than the old thread, so new questions go to the agent first.
+   */
+  conversationClosed: boolean;
   messages: ChatMessage[];
   sending: boolean;
 
@@ -77,6 +84,17 @@ export interface State {
    * visitor pressed on a proactive message (proactive.ts). Sent once.
    */
   outbox: string | null;
+  /**
+   * Which Home screen to draw whatever page this is: a page version's id, or
+   * `default`. Only a preview sets it; a visitor's Home follows their page.
+   */
+  homeVersion: string | null;
+  /**
+   * The dashboard's preview: a Home block with nothing to show yet (no
+   * articles, no status page, an empty card) draws a stand-in, so every block
+   * can be seen where it sits. Never on for a visitor.
+   */
+  samples: boolean;
 }
 
 export type Listener = (state: State) => void;
@@ -92,8 +110,10 @@ export class Store {
       config: null,
       identified: false,
       firstName: null,
+      greetingFields: null,
       unread: 0,
       conversationId: null,
+      conversationClosed: false,
       messages: [],
       sending: false,
       preChatDone: false,
@@ -105,6 +125,8 @@ export class Store {
       proactiveId: null,
       proactiveUnread: 0,
       outbox: null,
+      homeVersion: null,
+      samples: false,
       ...initial,
     };
   }

@@ -349,10 +349,27 @@ export interface FetchPublicJsonOptions {
  * GET a public https URL and parse it as JSON, under every guard above.
  * Rejects with a plain Error; the route turns any failure into "unknown".
  */
-export function fetchPublicJson(
+export async function fetchPublicJson(
   url: string,
   options: FetchPublicJsonOptions = {},
 ): Promise<unknown> {
+  const body = await fetchPublicText(url, { ...options, accept: 'application/json' });
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new Error('Status page did not answer with JSON.');
+  }
+}
+
+/**
+ * GET a public https URL as text, under every guard above: https on 443, no credentials, never a
+ * private, loopback or link-local address (checked on the connection itself), a timeout and a
+ * size cap. Status pages and blog feeds both come through here.
+ */
+export function fetchPublicText(
+  url: string,
+  options: FetchPublicJsonOptions & { accept?: string } = {},
+): Promise<string> {
   const timeoutMs = options.timeoutMs ?? 5000;
   const maxBytes = options.maxBytes ?? 256 * 1024;
 
@@ -375,7 +392,7 @@ export function fetchPublicJson(
       parsed,
       {
         method: 'GET',
-        headers: { accept: 'application/json', 'user-agent': 'HelpWell status reader' },
+        headers: { accept: options.accept ?? '*/*', 'user-agent': 'HelpWell reader' },
         lookup: guardedLookup(options.lookup) as never,
         timeout: timeoutMs,
       },
@@ -383,7 +400,7 @@ export function fetchPublicJson(
         const status = response.statusCode ?? 0;
         if (status < 200 || status >= 300) {
           response.resume();
-          reject(new Error(`Status page answered ${status}.`));
+          reject(new Error(`The page answered ${status}.`));
           return;
         }
         const chunks: Buffer[] = [];
@@ -391,22 +408,16 @@ export function fetchPublicJson(
         response.on('data', (chunk: Buffer) => {
           size += chunk.length;
           if (size > maxBytes) {
-            request.destroy(new Error('Status page is too large.'));
+            request.destroy(new Error('The page is too large.'));
             return;
           }
           chunks.push(chunk);
         });
-        response.on('end', () => {
-          try {
-            resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-          } catch {
-            reject(new Error('Status page did not answer with JSON.'));
-          }
-        });
+        response.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
         response.on('error', reject);
       },
     );
-    request.on('timeout', () => request.destroy(new Error('Status page timed out.')));
+    request.on('timeout', () => request.destroy(new Error('The page timed out.')));
     request.on('error', reject);
     request.end();
   });

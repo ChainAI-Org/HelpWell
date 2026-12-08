@@ -6,9 +6,11 @@
  * a real animation on a real element instead of a CSS class fight.
  */
 
+import { headerPatternFill } from '@helpwell/ui';
+import type { WidgetConfig } from '../api.js';
 import type { ViewContext } from '../context.js';
 import { h, replace, svg } from '../dom.js';
-import { fillGreeting } from '../greeting.js';
+import { DEFAULT_GREETING_SUBTITLE, fillGreeting } from '../greeting.js';
 import { icons, wordmark } from '../icons.js';
 import { tabFor, unreadBadge, type View } from '../state.js';
 import { agentAvatar, agentOf } from './agent.js';
@@ -62,7 +64,13 @@ function header(context: ViewContext): HTMLElement {
   const product = state.config?.product.name ?? 'Support';
   const appearance = state.config?.widget.appearance;
 
-  const detail = titleFor(view, product, state.firstName ?? null, state.config?.widget.greeting);
+  const detail = titleFor(
+    view,
+    product,
+    state.firstName ?? null,
+    state.config?.widget.greeting,
+    state.greetingFields,
+  );
   const canGoBack = view.name === 'article' || view.name === 'entry' || view.name === 'collection';
 
   const row = h('div', { class: 'panel__headerRow' });
@@ -122,7 +130,8 @@ function header(context: ViewContext): HTMLElement {
 
 /**
  * The header's words for a view. Home greets a visitor the host app
- * identified by their first name, when it sent one; everyone else is "there".
+ * identified by their first name, when it sent one ("Hello Ada"); everyone
+ * else hears from the product ("Hello from Acme").
  * The owner can replace either line (`widget.greeting`): unset keeps these,
  * and `{{ product.name }}` and `{{ contact.first_name }}` (or the original
  * `{product}` and `{first_name}`) in what they wrote are filled in
@@ -133,15 +142,16 @@ function titleFor(
   product: string,
   firstName: string | null,
   greeting?: { title?: string; subtitle?: string },
+  fields?: Record<string, string> | null,
 ): { title: string; subtitle?: string } {
-  const fill = (text: string) => fillGreeting(text, { product, firstName });
+  const fill = (text: string) => fillGreeting(text, { product, firstName, fields });
   switch (view.name) {
     case 'home': {
       const title = typeof greeting?.title === 'string' ? greeting.title.trim() : '';
       const subtitle = typeof greeting?.subtitle === 'string' ? greeting.subtitle.trim() : '';
       return {
-        title: title ? fill(title) : `Hi ${firstName ?? 'there'}`,
-        subtitle: subtitle ? fill(subtitle) : `How can we help with ${product}?`,
+        title: title ? fill(title) : firstName ? `Hello ${firstName}` : `Hello from ${product}`,
+        subtitle: fill(subtitle || DEFAULT_GREETING_SUBTITLE),
       };
     }
     case 'messages':
@@ -179,18 +189,11 @@ function patternLayer(pattern: string, imageUrl: string | null): HTMLElement {
     });
   }
 
-  const fills: Record<string, string> = {
-    dots: 'radial-gradient(circle at 1px 1px, rgba(255,255,255,.35) 1px, transparent 0)',
-    grid: 'linear-gradient(rgba(255,255,255,.18) 1px, transparent 0), linear-gradient(90deg, rgba(255,255,255,.18) 1px, transparent 0)',
-    waves: 'radial-gradient(120% 80% at 80% -20%, rgba(255,255,255,.28), transparent 60%)',
-  };
-
+  // The same fills the dashboard's picker draws (@helpwell/ui), waves for a name this version lacks.
+  const fill = headerPatternFill(pattern) ?? headerPatternFill('waves')!;
   return h('div', {
     class: 'panel__pattern',
-    style: {
-      backgroundImage: fills[pattern] ?? fills.waves!,
-      backgroundSize: pattern === 'grid' ? '18px 18px' : pattern === 'dots' ? '14px 14px' : 'auto',
-    },
+    style: { backgroundImage: fill.image, backgroundSize: fill.size },
   });
 }
 
@@ -233,6 +236,16 @@ function bodyFor(context: ViewContext, view: View): HTMLElement {
 
 /* ----------------------------------------------------------------- tabs */
 
+/** Updates is on and has at least one published entry (or an older server did not say). */
+export function hasUpdates(config: WidgetConfig): boolean {
+  return config.changelog.widgetTab && config.changelog.hasEntries !== false;
+}
+
+/** The roadmap is on and has at least one idea on it (or an older server did not say). */
+export function hasRoadmap(config: WidgetConfig): boolean {
+  return config.changelog.roadmapEnabled && config.changelog.hasRoadmap !== false;
+}
+
 /**
  * The tab bar, as the ARIA tabs pattern: one tab in the Tab order, the arrow
  * keys move focus between them, and Enter or Space (a button's own keys)
@@ -245,8 +258,9 @@ function tabBar(context: ViewContext): HTMLElement | null {
 
   const enabled = TABS.filter((tab) => {
     if (!config.widget.tabs[tab.key]) return false;
-    if (tab.key === 'updates' && !config.changelog.widgetTab) return false;
-    if (tab.key === 'roadmap' && !config.changelog.roadmapEnabled) return false;
+    // A tab with nothing published behind it is not drawn.
+    if (tab.key === 'updates' && !hasUpdates(config)) return false;
+    if (tab.key === 'roadmap' && !hasRoadmap(config)) return false;
     return true;
   });
 
@@ -312,8 +326,9 @@ function tabBar(context: ViewContext): HTMLElement | null {
 
 function viewForTab(key: (typeof TABS)[number]['key'], context: ViewContext): View {
   if (key === 'messages') {
-    // Straight back into the open conversation rather than a list of one.
-    const id = context.state.conversationId;
+    // Straight back into the open conversation rather than a list of one. A
+    // closed one is in the list, marked closed.
+    const id = context.state.conversationClosed ? null : context.state.conversationId;
     return id ? { name: 'chat', conversationId: id } : { name: 'messages' };
   }
   return { name: key } as View;

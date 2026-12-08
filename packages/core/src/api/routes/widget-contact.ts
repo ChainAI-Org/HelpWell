@@ -21,6 +21,7 @@ import { checkAbuse, recordBlocked } from '../../agent/guards.js';
 import { rowsOf } from '../../db/rows.js';
 import type { ToolCall } from '../../db/schema.js';
 import { HelpWellError } from '../../errors.js';
+import { WORK_EMAIL_MESSAGE, workEmailProblem } from '../../work-email.js';
 import type { RequestContext } from '../context.js';
 import { conversationVerified, requireHumanForConversation } from '../human-check.js';
 import { json, type Router, readJson } from '../router.js';
@@ -88,6 +89,12 @@ export function widgetContactRoutes(router: Router<RequestContext>): Router<Requ
     if (!isEmail(email)) {
       throw new HelpWellError('bad_request', 'Not an email address', {
         publicMessage: 'That does not look like an email address.',
+      });
+    }
+
+    if (context.settings.widget.preChat.requireWorkEmail && workEmailProblem(email)) {
+      throw new HelpWellError('bad_request', 'Not a work email', {
+        publicMessage: WORK_EMAIL_MESSAGE,
       });
     }
 

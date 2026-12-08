@@ -20,6 +20,7 @@ afterEach(() => {
 async function widget(config: Partial<WidgetConfig> = {}, routes: Record<string, unknown> = {}) {
   const w = await mountWidget({ config, routes });
   await flush(10);
+  mounted.set(w, w.server.calls.length);
   return w;
 }
 
@@ -33,9 +34,17 @@ const engageText = () =>
     .map((root) => root?.textContent ?? '')
     .join(' ');
 
-/** Nothing but reads: a preview must not create a conversation, a visitor or a count. */
+/** How many calls the widget had made once it mounted, before any preview state. */
+const mounted = new WeakMap<Mounted, number>();
+
+/**
+ * Nothing but reads: a preview must not create a conversation, a visitor or a count. What the
+ * widget reported as it mounted (where the visitor is, pages.ts) came before the preview.
+ */
 const writes = (w: Mounted) =>
-  w.server.calls.filter((call) => !['GET', 'HEAD'].includes(call.method.toUpperCase()));
+  w.server.calls
+    .slice(mounted.get(w) ?? 0)
+    .filter((call) => !['GET', 'HEAD'].includes(call.method.toUpperCase()));
 
 describe('the list of states', () => {
   it('is the one a control would show, in order, each with a plain label', () => {
@@ -43,6 +52,8 @@ describe('the list of states', () => {
       'launcher',
       'badge',
       'opening',
+      'home',
+      'conversation',
       'teammate',
       'stacked',
       'proactive',
@@ -64,6 +75,43 @@ describe('the list of states', () => {
     expect(await w.widget.preview.show('hologram')).toBe(false);
     expect(w.widget.preview.current).toBeNull();
     expect(opened(w)).toBe(false);
+  });
+});
+
+describe('the stages of a settings screen', () => {
+  it('shows a conversation with bubbles on both sides, at once', async () => {
+    const w = await widget();
+    expect(await w.widget.preview.show('conversation')).toBe(true);
+    expect(opened(w)).toBe(true);
+    expect(w.$('.panel__body')?.textContent).toContain('Starter includes three teammates');
+    expect(writes(w)).toEqual([]);
+  });
+
+  it('shows the Home screen of the page version asked for, and its own again on reset', async () => {
+    const w = await widget({
+      widget: {
+        home: {
+          blocks: [{ type: 'card', title: 'Default card' }],
+          pages: [
+            {
+              id: 'v1',
+              name: 'Pricing',
+              match: ['/pricing'],
+              blocks: [{ type: 'card', title: 'Offer' }],
+            },
+          ],
+        },
+      },
+    } as unknown as Partial<WidgetConfig>);
+    await w.widget.preview.show('home', { version: 'v1' });
+    await flush(5);
+    expect(w.$$('.homeCard__title').map((t) => t.textContent)).toEqual(['Offer']);
+    await w.widget.preview.show('home', { version: 'default' });
+    await flush(5);
+    expect(w.$$('.homeCard__title').map((t) => t.textContent)).toEqual(['Default card']);
+    w.widget.preview.reset();
+    await flush(5);
+    expect(w.$$('.homeCard__title').map((t) => t.textContent)).toEqual(['Default card']);
   });
 });
 
@@ -166,14 +214,13 @@ describe('messages', () => {
     expect(writes(w)).toEqual([]);
   });
 
-  it('asks a visitor who may leave for their email, with the reason', async () => {
+  it('asks a visitor who may leave for their email, as the card a visitor sees', async () => {
     const w = await widget();
     await w.widget.preview.show('email');
     expect(opened(w)).toBe(true);
     expect(w.$('.emailCard')).not.toBeNull();
-    expect(w.text('.emailCard__reason')).toBe(
-      'If you leave this page, we will email the reply to this address.',
-    );
+    // No reason of the agent's own: the title, the boxes and the consent line say it all.
+    expect(w.$<HTMLElement>('.emailCard__reason')?.hidden).toBe(true);
     expect(w.$('.emailCard input[type="email"]')).not.toBeNull();
   });
 });

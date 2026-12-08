@@ -70,22 +70,35 @@ export async function webhooksScreen(
   return page(context, await webhooksBody(db, settings, context, guard, { flash: flash(url) }));
 }
 
-/** The events list, the test and retry buttons, and the receiver prompt. */
+/** What each event means, without the field notes in backticks: the plain first sentence. */
+export function eventSummary(event: (typeof WEBHOOK_EVENTS)[number]): string {
+  return (WEBHOOK_EVENT_DESCRIPTIONS[event].split(/(?<=\.)\s/)[0] ?? '').replace(
+    /\s*\(`[^`]*` says which\)/,
+    '',
+  );
+}
+
+/** The test and retry buttons, what each event means where the events are not picked here, and the receiver prompt. */
 export function webhookTools(context: DashboardContext, settings: Settings): RawHtml {
   const active = settings.webhooks.some((hook) => hook.active && hook.url);
+  const managed = managedContent(context);
   return html`
-<details style="margin-top:12px">
-  <summary style="cursor:pointer;font-weight:600">What each event means</summary>
-  <dl class="db-kv" style="margin-top:10px">${join(
+${
+  managed
+    ? null
+    : html`<details class="db-wh-events">
+  <summary>What each event means</summary>
+  <dl class="db-kv">${join(
     WEBHOOK_EVENTS.map(
       (event) =>
         html`<dt><code>${event}</code></dt><dd style="font-weight:500">${WEBHOOK_EVENT_DESCRIPTIONS[event]}</dd>`,
     ),
   )}</dl>
-</details>
+</details>`
+}
 ${
   active
-    ? html`<div class="db-toolbar" style="margin:12px 0 0">
+    ? html`<div class="db-wh-tools">
   <form method="post" action="${context.basePath}/webhooks">
     <input type="hidden" name="action" value="webhook-test">
     ${button('Send test delivery', { glyph: 'zap' })}
@@ -94,19 +107,17 @@ ${
     <input type="hidden" name="action" value="webhook-retry">
     ${button('Retry failed deliveries now', { glyph: 'refresh' })}
   </form>
-</div>
-<p class="db-field__hint" style="margin-top:8px">A failed delivery is retried up to five times, after 1, 4, 16 and 64 minutes, whenever HelpWell next sends a webhook.${
-        managedContent(context)
-          ? null
-          : html` <code>helpwell webhooks retry</code> on a cron does the same.`
-      }</p>`
+  <span class="db-field__hint">Failed deliveries retry up to five times.${
+    managed ? null : html` <code>helpwell webhooks retry</code> on a cron does the same.`
+  }</span>
+</div>`
     : null
 }
 ${setupPromptPanel(
   'webhook-receiver',
   webhookReceiverPromptSpec({
     productName: settings.product.name,
-    managed: managedContent(context),
+    managed,
   }),
 )}`;
 }
@@ -133,18 +144,12 @@ ${view.flash ?? null}
 ${view.secret ? secretNotice(view.secret) : null}
 ${card(
   'Webhooks',
-  'Send HelpWell events to your own systems. Each delivery is signed, so the receiver can check it came from here.',
+  'Signed events sent to your own systems.',
   hooksTable(context, settings, managed),
-  html`<p class="db-field__hint" style="margin-top:12px">
-    Events a webhook can subscribe to: ${join(
-      WEBHOOK_EVENTS.map((event) => html`<code>${event}</code>`),
-      ', ',
-    )}. Leave the list empty to receive all of them.
-  </p>`,
   webhookTools(context, settings),
 )}
 ${managed ? addCard(context, settings, guard, view) : null}
-${card('Recent deliveries', 'The last twenty attempts, newest first.', deliveriesTable(context, deliveries))}
+${card('Recent deliveries', 'The last twenty, newest first.', deliveriesTable(context, deliveries))}
 ${configOnlyCard('webhooks', context)}`;
 }
 
@@ -207,8 +212,8 @@ function addCard(
   return card(
     'Add a webhook',
     guardOn(guard)
-      ? 'An https:// address on the public internet. HelpWell makes its signing secret and shows it once.'
-      : 'An http:// or https:// address. HelpWell makes its signing secret and shows it once.',
+      ? 'A public https:// address. Its signing secret is shown once.'
+      : 'An http:// or https:// address. Its signing secret is shown once.',
     html`<form method="post" action="${context.basePath}/webhooks">
       <input type="hidden" name="action" value="webhook-add">
       ${field(
@@ -219,15 +224,14 @@ function addCard(
         null,
         view.errors?.url,
       )}
-      <fieldset class="db-field" style="border:0;padding:0;margin:0 0 12px">
-        <legend class="db-field__label">Events</legend>
-        <span class="db-field__hint">Tick none to receive every event.</span>
-        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 16px;margin-top:6px">${join(
+      <fieldset class="db-field db-wh-pick">
+        <legend class="db-field__label">Events <span class="db-field__hint">None ticked: every event.</span></legend>
+        <div class="db-wh-grid">${join(
           WEBHOOK_EVENTS.map(
             (event) =>
-              html`<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" name="events" value="${event}"${
+              html`<label class="db-wh-event"><input type="checkbox" name="events" value="${event}"${
                 chosen.has(event) ? raw(' checked') : null
-              }> <code>${event}</code></label>`,
+              }><span><code>${event}</code><small>${eventSummary(event)}</small></span></label>`,
           ),
         )}</div>
         ${view.errors?.events ? html`<span class="db-error" role="alert">${view.errors.events}</span>` : null}
@@ -252,10 +256,7 @@ export function deliveriesTable(
   deliveries: WebhookDeliveryRow[],
 ): RawHtml {
   if (deliveries.length === 0) {
-    return html`<p class="db-muted">
-      No deliveries yet. Add a webhook above and the next unresolved conversation, new gap,
-      roadmap idea or survey answer will land here.
-    </p>`;
+    return html`<p class="db-muted">No deliveries yet.</p>`;
   }
   return html`<div class="db-tablewrap" style="border:0">
     <table class="db-table">

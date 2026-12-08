@@ -30,6 +30,7 @@
  * values the server sent alongside it (personalize.ts).
  */
 
+import { playAlertSound } from '@helpwell/ui';
 import { browserId } from '../proactive.js';
 import { safeAccent } from '../sanitize.js';
 import type { Widget } from '../widget.js';
@@ -137,7 +138,7 @@ export function mountEngagements(widget: Widget): Engagements {
     findTarget: safeQuery,
     act(action, value, newTab) {
       if (action === 'chat') {
-        widget.open({ name: 'chat', conversationId: widget.store.state.conversationId });
+        widget.openChat();
       } else if (action === 'article' && value) {
         widget.open({ name: 'article', slug: value, from: { name: 'help' } });
       } else if (action === 'tour' && value) {
@@ -212,7 +213,10 @@ export function mountEngagements(widget: Widget): Engagements {
 
     try {
       const surface = await renderEngagement(host, engagement, { claim, done, startAt });
-      if (surface && mine === generation && !ended) surfaces.set(id, surface);
+      if (surface && mine === generation && !ended) {
+        surfaces.set(id, surface);
+        playAlertSound(engagement.sound);
+      }
     } catch (error) {
       // Drawing runs on somebody else's page: say so once, never throw at it.
       if (!warned) {

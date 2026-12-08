@@ -5,8 +5,13 @@ import { createFakeServer, flush } from './helpers/server.js';
 
 let widget: Widget | null = null;
 
-async function mount(position: 'draggable' | 'bottom-right' = 'draggable'): Promise<Widget> {
-  const server = createFakeServer({ config: { widget: { position } } as never });
+async function mount(
+  position: 'draggable' | 'bottom-right' | 'bottom-left' = 'draggable',
+  movable?: boolean,
+): Promise<Widget> {
+  const server = createFakeServer({
+    config: { widget: { position, ...(movable === undefined ? {} : { movable }) } } as never,
+  });
   widget = new Widget({ apiUrl: '/api/helpwell', fetch: server.fetch });
   await widget.mount();
   await flush();
@@ -160,9 +165,21 @@ describe('the Draggable placement', () => {
     expect(host().style.left).toBe('500px');
   });
 
-  it('a fixed corner ignores any spot saved earlier', async () => {
-    localStorage.setItem(SPOT_KEY, JSON.stringify({ h: 'left', x: 40, v: 'top', y: 40 }));
+  it('is movable by default, from whichever corner it starts in', async () => {
     await mount('bottom-right');
+    expect(launcher().dataset.draggable).toBe('true');
+    widget?.destroy();
+    widget = null;
+    localStorage.clear();
+    await mount('bottom-left');
+    expect(launcher().dataset.draggable).toBe('true');
+    expect(host().style.left).not.toBe('');
+    expect(host().style.right).toBe('');
+  });
+
+  it('turned off, a fixed corner ignores any spot saved earlier', async () => {
+    localStorage.setItem(SPOT_KEY, JSON.stringify({ h: 'left', x: 40, v: 'top', y: 40 }));
+    await mount('bottom-right', false);
     expect(host().dataset.position).toBe('bottom-right');
     expect(launcher().dataset.draggable).toBeUndefined();
   });

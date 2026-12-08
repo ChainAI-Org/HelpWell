@@ -8,6 +8,8 @@
  * definition leaves out, so the renderers can trust these types.
  */
 
+import type { AlertSound } from '@helpwell/ui';
+
 export type ButtonAction = 'url' | 'dismiss' | 'next' | 'tour' | 'chat' | 'article';
 
 export interface EngageButton {
@@ -56,6 +58,8 @@ interface Base {
   triggers: Trigger[];
   priority: number;
   dismissible: boolean;
+  /** A short sound it plays as it appears. */
+  sound?: AlertSound | null;
 }
 
 export interface ModalEngagement extends Base {

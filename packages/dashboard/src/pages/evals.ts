@@ -38,6 +38,7 @@ import { html, join, type RawHtml, raw, renderMarkdown } from '@helpwell/ui';
 import { sql } from 'drizzle-orm';
 import { clientScript } from '../client/index.js';
 import {
+  advancedCard,
   button,
   card,
   duration,
@@ -140,7 +141,7 @@ ${runs.length > 1 ? compareForm(context, runs, runs[1]?.id ?? '', latest.id) : n
     : empty(
         'evals',
         'No eval runs yet',
-        `An eval replays a set of questions against your docs and scores the answers, so you can tell whether a docs change made the agent better or worse. Run one above${byMode(context, ', or run `helpwell eval` in your repo', '')}.`,
+        `Replays questions against your docs and scores the answers, so you can see whether a change helped. Run one above${byMode(context, ', or run `helpwell eval` in your repo', '')}.`,
       )
 }
 ${casesCard(context, settings)}
@@ -157,14 +158,14 @@ function runCard(context: DashboardContext, info: EvalsPageInfo): RawHtml {
       : info.source === 'last-run'
         ? html`the ${String(info.caseCount)} cases the latest run used`
         : managed
-          ? html`the ${String(info.caseCount)} starter questions, since there are no cases here yet`
-          : html`the ${String(info.caseCount)} starter questions <code>helpwell init</code> writes, since there are no cases here yet`;
+          ? html`the ${String(info.caseCount)} starter questions`
+          : html`the ${String(info.caseCount)} starter questions <code>helpwell init</code> writes`;
   return card(
     'Run the evals',
     null,
-    html`<p style="margin:0 0 12px">Runs ${from}${
+    html`<p class="db-card__hint" style="margin-top:4px">Runs ${from}${
       info.hasModel
-        ? ', each through the real agent with your model key. That costs a little and takes a minute or two.'
+        ? ' through the real agent on your model key. Takes a minute or two.'
         : html`. There is no model key, so this measures what search finds and skips the checks that need an answer. <a href="${context.basePath}/home">Add the key</a> for a full run.`
     }</p>
     <form method="post" action="${context.basePath}/evals/run" data-eval-run>
@@ -201,10 +202,12 @@ function compareForm(context: DashboardContext, runs: EvalRunRow[], a: string, b
 
 function casesCard(context: DashboardContext, settings: Settings): RawHtml {
   const managed = managedContent(context);
-  return card(
+  return advancedCard(
     managed ? 'What an eval case is' : 'Where eval cases live',
-    null,
-    html`<p style="margin:0 0 10px">${managed ? null : html`In your repo, in <code>helpwell/evals.json</code>, reviewed like code. `}Each case is a question and the rules a right answer meets: the article it should cite
+    managed
+      ? 'A question and the rules a right answer meets'
+      : 'helpwell/evals.json in your repo, reviewed like code',
+    html`<p style="margin:0">${managed ? null : html`In your repo, in <code>helpwell/evals.json</code>, reviewed like code. `}Each case is a question and the rules a right answer meets: the article it should cite
       (<code>expect</code>), text it must or must not say (<code>must</code>, <code>mustNot</code>),
       whether it should be flagged as not covered (<code>expectUnresolved</code>), or a rubric the
       writing model grades it against (<code>grade: "model"</code>).</p>
@@ -223,10 +226,10 @@ function casesCard(context: DashboardContext, settings: Settings): RawHtml {
     )}</pre>
     ${
       managed
-        ? html`<p class="db-field__hint" style="margin-top:10px">With no saved cases, a run repeats the
+        ? html`<p class="db-field__hint" style="margin:0">With no saved cases, a run repeats the
       latest run's cases, or starts from the starter questions. Every gap is a good case once its
       article exists.</p>`
-        : html`<p class="db-field__hint" style="margin-top:10px">To add one, edit the file and run <code>npx helpwell eval</code>,
+        : html`<p class="db-field__hint" style="margin:0">To add one, edit the file and run <code>npx helpwell eval</code>,
       or run it from here: the dashboard reads the file when your app passes <code>readEvalCases</code> to
       <code>createDashboard</code>. Every gap is a good case to add once its article exists.</p>`
     }`,
