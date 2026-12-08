@@ -69,23 +69,55 @@ export function webhookEventsTable(): string {
 }
 
 export const GENERATED_BLOCKS: readonly GeneratedBlock[] = [
-  { file: 'README.md', name: 'prompt:install', content: () => topicPrompt('install') },
-  // The quick start's mount code is what `init --framework next` prints.
-  { file: 'README.md', name: 'mount:next', content: () => fencedCode('ts', mountSnippet('next')) },
-  { file: 'README.md', name: 'prompt:widget', content: () => topicPrompt('widget') },
-  { file: 'README.md', name: 'prompt:write-article', content: () => topicPrompt('write-article') },
   {
-    file: 'README.md',
+    file: 'docs/guides/getting-started.md',
+    name: 'prompt:install',
+    content: () => topicPrompt('install'),
+  },
+  // The quick start's mount code is what `init --framework next` prints.
+  {
+    file: 'docs/guides/getting-started.md',
+    name: 'mount:next',
+    content: () => fencedCode('ts', mountSnippet('next')),
+  },
+  {
+    file: 'docs/guides/getting-started.md',
+    name: 'prompt:widget',
+    content: () => topicPrompt('widget'),
+  },
+  {
+    file: 'docs/guides/dashboard.md',
+    name: 'prompt:write-article',
+    content: () => topicPrompt('write-article'),
+  },
+  {
+    file: 'docs/guides/cli.md',
     name: 'prompt:changelog-token',
     content: () => topicPrompt('changelog-token'),
   },
-  { file: 'README.md', name: 'prompt:capture', content: () => topicPrompt('capture') },
-  { file: 'README.md', name: 'prompt:capture-login', content: () => topicPrompt('capture-login') },
-  { file: 'README.md', name: 'prompt:import', content: () => topicPrompt('import') },
-  { file: 'README.md', name: 'prompt:identity', content: () => topicPrompt('identity') },
-  { file: 'README.md', name: 'webhook-events', content: webhookEventsTable },
-  { file: 'README.md', name: 'prompt:webhooks', content: () => topicPrompt('webhooks') },
-  { file: 'README.md', name: 'prompt:link', content: () => topicPrompt('link') },
+  { file: 'docs/guides/cli.md', name: 'prompt:capture', content: () => topicPrompt('capture') },
+  {
+    file: 'docs/guides/cli.md',
+    name: 'prompt:capture-login',
+    content: () => topicPrompt('capture-login'),
+  },
+  { file: 'docs/guides/cli.md', name: 'prompt:import', content: () => topicPrompt('import') },
+  {
+    file: 'docs/guides/identity.md',
+    name: 'prompt:identity',
+    content: () => topicPrompt('identity'),
+  },
+  { file: 'docs/guides/webhooks.md', name: 'webhook-events', content: webhookEventsTable },
+  {
+    file: 'docs/guides/webhooks.md',
+    name: 'prompt:webhooks',
+    content: () => topicPrompt('webhooks'),
+  },
+  {
+    file: 'docs/guides/support-extensions.md',
+    name: 'prompt:link',
+    content: () => topicPrompt('link'),
+  },
   { file: 'docs/PRD.md', name: 'webhook-events', content: webhookEventsTable },
   {
     file: 'docs/engage.md',

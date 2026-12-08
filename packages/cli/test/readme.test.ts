@@ -41,8 +41,8 @@ describe('the generated parts of the README and docs', () => {
     expect(table).toContain('`giveaway.entered`');
   });
 
-  it('includes the master install prompt in the README', () => {
-    const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
+  it('includes the master install prompt in the getting started guide', () => {
+    const readme = readFileSync(join(ROOT, 'docs/guides/getting-started.md'), 'utf8');
     expect(readme).toContain('<!-- generated:prompt:install');
     expect(readme).toContain(
       "You are helping me set up HelpWell, the self-hosted help desk, in my product's existing app.",
@@ -64,8 +64,8 @@ describe('updateGenerated', () => {
   it('rewrites what is between the markers and nothing else, the same every time', () => {
     const only = block ? [block] : [];
     expect(only).toHaveLength(1);
-    const once = updateGenerated(wrap('| stale | table |'), 'README.md', only);
-    expect(updateGenerated(once, 'README.md', only)).toBe(once);
+    const once = updateGenerated(wrap('| stale | table |'), 'docs/guides/webhooks.md', only);
+    expect(updateGenerated(once, 'docs/guides/webhooks.md', only)).toBe(once);
     expect(once.startsWith('# Webhooks\n<!-- generated:webhook-events (do not edit) -->\n')).toBe(
       true,
     );
@@ -75,7 +75,9 @@ describe('updateGenerated', () => {
   });
 
   it('refuses a file whose markers are missing, rather than skipping the block', () => {
-    expect(() => updateGenerated('# Nothing here\n', 'README.md')).toThrow(/no generated block/);
+    expect(() => updateGenerated('# Nothing here\n', 'docs/guides/webhooks.md')).toThrow(
+      /no generated block/,
+    );
   });
 
   it('fences a prompt with more backticks than it contains', () => {
