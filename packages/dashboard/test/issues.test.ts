@@ -81,6 +81,46 @@ describe('Issues screens', () => {
     expect(await page('/issues')).toContain('2 sub-issues');
   });
 
+  it('keeps a dragged order and remembers "Your order", with sub-issues under their issue', async () => {
+    const a = idFrom(await request('/issues/new', { title: 'Alpha', kind: 'bug' }));
+    const b = idFrom(await request('/issues/new', { title: 'Beta', kind: 'bug' }));
+    const c = idFrom(await request('/issues/new', { title: 'Gamma', kind: 'bug' }));
+    const moved = await request('/issues/order', { ids: [c, a, b], moved: c });
+    expect(moved.headers.get('location')).toContain('sort=manual');
+    // Nested by a drop onto Alpha.
+    await request('/issues/order', { ids: [b], parentId: a, moved: b });
+    const remembered = await dashboard(
+      new Request(`http://localhost${BASE}/issues`, {
+        headers: { 'x-admin': 'yes', cookie: 'hw_issue_sort=manual' },
+      }),
+    );
+    const list = await remembered.text();
+    expect(list).toMatch(/<option value="manual" selected/);
+    expect(list.indexOf('Gamma')).toBeLessThan(list.indexOf('Alpha'));
+    expect(list).toMatch(new RegExp(`data-issue-row="${b}" data-parent="${a}" hidden`));
+    expect(list).toContain(`data-issue-expand="${a}"`);
+    expect(list).toContain('draggable="true"');
+  });
+
+  it('opens a calmer panel: coding agent, add a sub-issue new or existing, the rest under More', async () => {
+    const parent = idFrom(await request('/issues/new', { title: 'Checkout fails', kind: 'bug' }));
+    const other = idFrom(
+      await request('/issues/new', { title: 'Card declined twice', kind: 'bug' }),
+    );
+    const panel = await page(`/issues?issue=${parent}`);
+    expect(panel).toContain('Send to coding agent');
+    expect(panel).toContain('read_issue');
+    expect(panel).toContain('Add an existing issue');
+    expect(panel).toContain('data-issue-find data-free');
+    expect(panel).toMatch(/class="is-more"[\s\S]*Merge duplicates[\s\S]*Ignore/);
+    // Attaching an existing issue by its ID.
+    await request(`/issues/${parent}`, { action: 'sub', title: '#ACME-2' });
+    const after = await page(`/issues?issue=${parent}`);
+    expect(after).toContain('0 of 1 done');
+    expect(after).toContain('Card declined twice');
+    expect(other).toBeTruthy();
+  });
+
   it('keeps people with their GitHub usernames and assigns to them', async () => {
     await request('/issues/settings/people', { name: 'Ada Park', githubLogin: '@adapark' });
     const settings = await page('/issues/settings');

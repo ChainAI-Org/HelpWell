@@ -859,6 +859,7 @@ export const issues = hw.table('issues', {
   firstSeen: timestamp('first_seen', { withTimezone: true }).defaultNow().notNull(),
   lastSeen: timestamp('last_seen', { withTimezone: true }).defaultNow().notNull(),
   mergedInto: text('merged_into'),
+  sortPosition: integer('sort_position'),
   regressedAt: timestamp('regressed_at', { withTimezone: true }),
   closedAt: timestamp('closed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),

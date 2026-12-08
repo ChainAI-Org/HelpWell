@@ -37,17 +37,29 @@ to Ignored stays ignored. Both can be turned off in **Issues → Settings**.
 
 Click a row and the issue opens in a panel beside the list: status, assignee,
 due date and estimate, the description, the error with its stack, every recent
-occurrence, the conversations it came from, and its sub-issues.
+occurrence, the conversations it came from, and its sub-issues. The top of the
+panel keeps two actions in reach, **Send to coding agent** and **Add
+sub-issue**; GitHub, the roadmap, **Merge duplicates** and **Ignore** are in
+the **More** menu.
 
-<img src="../readme/issues-panel.webp" alt="An issue's panel: status, assignee, due date and estimate, a description with links to other issues, and two sub-issues" width="100%">
+<img src="../readme/issues-panel.webp" alt="An issue's panel: status, assignee, due date and estimate, Send to coding agent and Add sub-issue, a description with links to other issues, and two sub-issues with progress" width="100%">
 
 - **Issue IDs.** Issues are numbered with your own prefix: `ACME-1`, `ACME-2`.
   Set it in **Issues → Settings**.
 - **Links.** Type `#` in a description and pick an issue; `#ACME-12` becomes a
   link that shows its title and status.
 - **Sub-issues.** Select two or more issues and **Combine into sub-issues**:
-  they go under one new issue, which is what you work. Or add a sub-issue from
-  the panel. One level deep.
+  they go under one new issue, which is what you work. Or use **Add
+  sub-issue** in the panel to write a new one or pick an issue that exists.
+  One level deep. The panel shows how many are done, and in the list a parent
+  opens to show its sub-issues under it.
+- **Your order.** Drag a row up or down to put it where you want it, and the
+  list switches to **Your order**, which it remembers. Drop a row onto the
+  middle of another to make it that issue's sub-issue, or drag sub-issues to
+  reorder them. On a phone, use the Add buttons instead.
+- **Send to coding agent.** Copies an instruction for your coding agent: read
+  the issue through the MCP server, fix it and its sub-issues, open a pull
+  request that fixes the GitHub issue, and move it to **Waiting on release**.
 - **Merge duplicates.** Merging moves the occurrences, people and
   conversations into one issue, and the merged key still opens it.
 - **From a conversation.** A conversation's side panel has **Create issue**,

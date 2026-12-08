@@ -30,6 +30,7 @@ import {
   githubAccessFrom,
   ISSUE_KINDS,
   type IssueKind,
+  type IssueSummary,
   type IssueSyncOptions,
   issueDraftFromConversation,
   issueRepository,
@@ -40,6 +41,7 @@ import {
   listRoadmaps,
   mergeIssues,
   numberFromKey,
+  orderIssues,
   projectFromUrl,
   pushIssueChange,
   removeIssuePerson,
@@ -88,8 +90,12 @@ function syncOptions(
 
 const prefixOf = (settings: Settings) => ({ prefix: settings.issues.keyPrefix });
 
-function filtersFrom(url: URL): IssueFilters {
-  const sort = url.searchParams.get('sort');
+/** The cookie that keeps the list on "Your order" once someone picked it or dragged a row. */
+export const ISSUE_SORT_COOKIE = 'hw_issue_sort';
+
+function filtersFrom(url: URL, cookie?: string | null): IssueFilters {
+  const kept = new RegExp(`(?:^|;\\s*)${ISSUE_SORT_COOKIE}=(manual)`).exec(cookie ?? '')?.[1];
+  const sort = url.searchParams.get('sort') ?? kept ?? null;
   return {
     view: url.searchParams.get('view') === 'board' ? 'board' : 'list',
     status: url.searchParams.get('status') || 'open',
@@ -98,7 +104,7 @@ function filtersFrom(url: URL): IssueFilters {
       : '',
     assignee: url.searchParams.get('assignee') ?? '',
     q: (url.searchParams.get('q') ?? '').slice(0, 200),
-    sort: sort === 'recent' || sort === 'newest' ? sort : 'people',
+    sort: sort === 'recent' || sort === 'newest' || sort === 'manual' ? sort : 'people',
   };
 }
 
@@ -146,6 +152,7 @@ export async function issuesScreens(
   rest: string[],
   url: URL,
   settings: Settings,
+  cookie?: string | null,
 ): Promise<Response> {
   const db = config.db;
   const base = `${context.basePath}/issues`;
@@ -225,7 +232,7 @@ export async function issuesScreens(
     );
   }
 
-  const filters = filtersFrom(url);
+  const filters = filtersFrom(url, cookie);
   const issues = await listIssues(db, {
     ...prefixOf(settings),
     status: filters.status,
@@ -234,6 +241,23 @@ export async function issuesScreens(
     q: filters.q || undefined,
     sort: filters.sort,
   });
+  // Sub-issues show under their issue in the list, so they can be opened and dragged too.
+  const children: Record<string, IssueSummary[]> = {};
+  if (filters.view === 'list' && !filters.q) {
+    await Promise.all(
+      issues
+        .filter((issue) => issue.subIssueCount > 0)
+        .slice(0, 100)
+        .map(async (issue) => {
+          children[issue.id] = await listIssues(db, {
+            ...prefixOf(settings),
+            status: 'all',
+            parentId: issue.id,
+            sort: 'manual',
+          });
+        }),
+    );
+  }
   const selectedId = url.searchParams.get('issue');
   const selected = selectedId ? await getIssue(db, selectedId, prefixOf(settings)) : null;
   return htmlPage(
@@ -248,6 +272,7 @@ export async function issuesScreens(
     },
     issuesPage(context, {
       issues,
+      children,
       statuses,
       people,
       filters,
@@ -468,6 +493,20 @@ export async function issuesPost(
   }
 
   /* ------------------------------------------------------------ the board */
+  // Dragging a row in the list: one level in its new order, and the row that moved.
+  if (rest[0] === 'order') {
+    try {
+      await orderIssues(db, {
+        ids: form.getAll('ids').map(String),
+        parentId: value('parentId') || null,
+        moved: value('moved') || null,
+      });
+    } catch (error) {
+      return fail(base, error);
+    }
+    return redirect(value('parentId') ? base : `${base}?sort=manual`);
+  }
+
   if (rest[0] === 'move') {
     const id = value('id');
     try {

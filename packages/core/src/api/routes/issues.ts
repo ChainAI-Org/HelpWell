@@ -9,7 +9,7 @@
  * Public, for GitHub: `POST /github/webhook` takes the repository's webhook,
  * signed with GITHUB_WEBHOOK_SECRET; anything unsigned is refused.
  *
- * Admin: list, read, create, change, combine and merge issues, send one to
+ * Admin: list, read, create, change, reorder, combine and merge issues, send one to
  * GitHub, and keep the statuses and people. The dashboard renders the same
  * reads itself; these are for scripts, the CLI and agents.
  */
@@ -41,6 +41,7 @@ import {
   listIssueStatuses,
   listIssues,
   mergeIssues,
+  orderIssues,
   recordCapturedErrors,
   removeIssuePerson,
   saveIssuePerson,
@@ -53,7 +54,7 @@ import type { RequestContext } from '../context.js';
 import { requireAdmin } from '../context.js';
 import { intParam, json, noContent, oneOf, type Router, readJson } from '../router.js';
 
-const SORTS = ['people', 'recent', 'newest'] as const;
+const SORTS = ['people', 'recent', 'newest', 'manual'] as const;
 
 function syncOptions(context: RequestContext): IssueSyncOptions {
   return {
@@ -178,8 +179,21 @@ export function issueRoutes(router: Router<RequestContext>): Router<RequestConte
       issues: await searchIssues(context.db, query.get('q') ?? '', {
         ...prefixOf(context),
         exceptId: query.get('except'),
+        free: query.get('free') === '1',
       }),
     });
+  });
+
+  // Dragging in the list: { ids, parentId?, moved? }, one level in its new order.
+  router.post('/admin/issues/order', async ({ context }) => {
+    requireAdmin(context);
+    const body = await readJson<Record<string, unknown>>(context.request);
+    await orderIssues(context.db, {
+      ids: Array.isArray(body.ids) ? body.ids.map(String) : [],
+      parentId: typeof body.parentId === 'string' ? body.parentId : null,
+      moved: typeof body.moved === 'string' ? body.moved : null,
+    });
+    return json({ ok: true });
   });
 
   router.post('/admin/issues/combine', async ({ context }) => {

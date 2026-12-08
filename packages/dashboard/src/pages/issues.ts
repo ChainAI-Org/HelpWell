@@ -46,7 +46,7 @@ export interface IssueFilters {
   kind: string;
   assignee: string;
   q: string;
-  sort: 'people' | 'recent' | 'newest';
+  sort: 'people' | 'recent' | 'newest' | 'manual';
 }
 
 const KIND_GLYPH: Record<IssueKind, string> = { bug: 'bug', feature: 'star', task: 'task' };
@@ -99,6 +99,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 export interface IssuesPageData {
   issues: IssueSummary[];
+  /** Each issue's sub-issues, in their order, shown under it in the list. */
+  children?: Record<string, IssueSummary[]>;
   statuses: IssueStatus[];
   people: IssuePerson[];
   filters: IssueFilters;
@@ -139,6 +141,7 @@ export function issuesPage(context: DashboardContext, data: IssuesPageData): Raw
     { value: 'people', label: 'By people affected' },
     { value: 'recent', label: 'Last seen' },
     { value: 'newest', label: 'Newest' },
+    { value: 'manual', label: 'Your order' },
   ])}</label>
   <button class="db-btn" type="submit">Apply</button>
 </form>`;
@@ -198,7 +201,9 @@ ${clientScript(context, 'issues', { api: context.apiPath, base })}`;
 function list(context: DashboardContext, data: IssuesPageData): RawHtml {
   const edit = can(context, 'content');
   const options = { locale: context.locale, timeZone: context.timeZone };
-  return html`<div class="db-card db-card--flush is-list">
+  // Rows can be dragged to reorder or nest, unless a search has flattened the list.
+  const drag = edit && !data.filters.q;
+  return html`<div class="db-card db-card--flush is-list"${drag ? raw(` data-issue-order="${context.basePath}/issues/order"`) : null}>
 <table class="db-table is-table">
   <thead><tr>
     ${edit ? html`<th class="is-check"><input type="checkbox" data-issue-all aria-label="Select every issue"></th>` : null}
@@ -212,10 +217,21 @@ function list(context: DashboardContext, data: IssuesPageData): RawHtml {
   </tr></thead>
   <tbody>
   ${join(
-    data.issues.map((issue) => {
-      const href = issuesHref(context, { ...data.filters, issue: issue.id });
-      const selected = data.selected?.id === issue.id;
-      return html`<tr class="is-row${selected ? ' is-row--on' : ''}" data-href="${raw(safeHref(href))}">
+    data.issues.flatMap((issue) => [
+      row(issue, null),
+      ...(data.children?.[issue.id] ?? []).map((sub) => row(sub, issue)),
+    ]),
+  )}
+  </tbody>
+</table>
+</div>`;
+
+  function row(issue: IssueSummary, parent: IssueSummary | null): RawHtml {
+    const href = issuesHref(context, { ...data.filters, issue: issue.id });
+    const selected = data.selected?.id === issue.id;
+    // A sub-issue's row is folded under its issue until that issue is opened out.
+    const open = parent ? data.selected?.id === issue.id || data.selected?.id === parent.id : false;
+    return html`<tr class="is-row${selected ? ' is-row--on' : ''}${parent ? ' is-row--sub' : ''}" data-href="${raw(safeHref(href))}" data-issue-row="${issue.id}"${parent ? raw(` data-parent="${parent.id}"`) : null}${parent && !open ? raw(' hidden') : null}${drag ? raw(' draggable="true"') : null}>
     ${edit ? html`<td class="is-check"><input type="checkbox" form="is-bulk" name="ids" value="${issue.id}" aria-label="Select ${issue.key}"></td>` : null}
     <td class="is-issue">
       ${kindIcon(issue.kind)}
@@ -223,7 +239,13 @@ function list(context: DashboardContext, data: IssuesPageData): RawHtml {
         <a href="${raw(safeHref(href))}" class="is-issue__title">${issue.title}</a>
         <div class="is-issue__meta">
           <span class="is-key">${issue.key}</span>
-          ${issue.subIssueCount ? html`<span class="is-subcount">${raw(icon('layers', 12))}${plural(issue.subIssueCount, 'sub-issue')}</span>` : null}
+          ${
+            issue.subIssueCount && !parent
+              ? data.children?.[issue.id]
+                ? html`<button type="button" class="is-subcount" data-issue-expand="${issue.id}" aria-expanded="${data.selected && (data.selected.id === issue.id || data.selected.parentId === issue.id) ? 'true' : 'false'}">${raw(icon('chevron', 12))}${plural(issue.subIssueCount, 'sub-issue')}</button>`
+                : html`<span class="is-subcount">${raw(icon('layers', 12))}${plural(issue.subIssueCount, 'sub-issue')}</span>`
+              : null
+          }
           ${issue.regressedAt ? html`<span class="is-back">Came back</span>` : null}
           <span class="is-sub${issue.origin === 'captured' ? ' is-sub--code' : ''}">${issue.sub}</span>
         </div>
@@ -240,11 +262,7 @@ function list(context: DashboardContext, data: IssuesPageData): RawHtml {
     <td>${statusChip(issue.status)}</td>
     <td class="is-nowrap">${who(issue.assignee)}</td>
   </tr>`;
-    }),
-  )}
-  </tbody>
-</table>
-</div>`;
+  }
 }
 
 function board(context: DashboardContext, data: IssuesPageData): RawHtml {
@@ -347,6 +365,22 @@ export function descriptionHtml(
   return renderMarkdown(linked).html;
 }
 
+/**
+ * What "Send to coding agent" copies: where to read the issue (the MCP server's
+ * read_issue), what to do with sub-issues, and how to mark progress.
+ */
+export function codingInstruction(
+  issue: Pick<IssueDetail, 'id' | 'key' | 'title' | 'subIssues' | 'github'>,
+): string {
+  const subs = issue.subIssues.length
+    ? ` It has ${plural(issue.subIssues.length, 'sub-issue')}: read each with read_issue, fix them one by one, and move each one's status with update_issue as you go.`
+    : '';
+  const github = issue.github
+    ? ` Write "Fixes ${issue.github.repository}#${issue.github.number}" in the pull request so the issue closes when it merges.`
+    : ` Say in the pull request that it fixes ${issue.key}.`;
+  return `Use HelpWell's MCP server (npx -y @helpwell/mcp) to read issue ${issue.key}, "${issue.title}", with read_issue: its description, the error and stack, and where it happened.${subs} Find the cause in this repository, fix it and open a pull request.${github} Then move ${issue.key} to "Waiting on release" with update_issue.`;
+}
+
 export function issuePanel(
   context: DashboardContext,
   issue: IssueDetail,
@@ -383,45 +417,82 @@ export function issuePanel(
 </div>`
     : html`<p class="is-facts">${statusChip(issue.status)} ${who(issue.assignee)}</p>`;
 
-  const github = issue.github
-    ? html`<a class="db-btn" href="${raw(safeHref(issue.github.url))}" target="_blank" rel="noopener">${raw(icon('github', 15))}<span>${issue.github.repository}#${String(issue.github.number)}</span></a>`
-    : edit
-      ? options.githubReady
-        ? html`<form method="post" action="${action}">${hidden}<input type="hidden" name="action" value="github">${button('Create GitHub issue', { glyph: 'github' })}</form>`
-        : html`<a class="db-btn" href="${context.basePath}/issues/settings#github">${raw(icon('github', 15))}<span>Connect GitHub</span></a>`
-      : null;
+  const prefix = issue.key.split('-')[0];
+  // A new sub-issue, or one that exists found by name or ID (only issues that can be one).
+  const attachForm = html`<form method="post" action="${action}" class="is-attach">${hidden}<input type="hidden" name="action" value="sub">
+      <label class="is-attach__find">${raw(icon('search', 14))}<span class="db-sr">Find an issue by name or ID</span><input class="db-input" name="title" placeholder="Find an issue by name or ID" maxlength="200" required autocomplete="off" data-issue-mentions data-issue-find data-free data-except="${issue.id}"></label>
+      ${button('Add', { tone: 'primary' })}
+    </form>`;
+  const newSub = `${context.basePath}/issues/new?parent=${encodeURIComponent(issue.id)}`;
 
-  const roadmap = issue.roadmap
-    ? html`<a class="db-btn" href="${context.basePath}/roadmap?roadmap=${encodeURIComponent(issue.roadmap.id)}">${raw(icon('roadmap', 15))}<span>On ${issue.roadmap.name}</span></a>`
-    : edit && internal.length
-      ? html`<form method="post" action="${action}" class="is-inline">${hidden}<input type="hidden" name="action" value="roadmap">
-    <label><span class="db-sr">Roadmap</span>${select(
-      'roadmapId',
-      internal[0]!.id,
-      internal.map((r) => ({ value: r.id, label: r.name })),
-    )}</label>${button('Add to roadmap', { glyph: 'roadmap' })}</form>`
-      : null;
-
+  const agent = codingInstruction(issue);
+  const moreItem = (glyph: string, label: string, hint: string, control: RawHtml) =>
+    html`<div class="is-menu__item">${raw(icon(glyph, 16))}<span class="is-menu__text"><strong>${label}</strong><small>${hint}</small></span>${control}</div>`;
   const ignored = options.statuses.find((s) => s.id === 'ignored' && s.closed);
-  const actions = edit
-    ? html`<div class="is-actions">
-  ${github}
-  ${roadmap}
-  <details class="is-merge">
-    <summary class="db-btn">${raw(icon('layers', 15))}<span>Merge duplicates</span></summary>
-    <form method="post" action="${action}" class="is-pop">${hidden}<input type="hidden" name="action" value="merge">
-      <p class="is-pop__hint">The issues you name become this one: their conversations, occurrences and people move here.</p>
-      ${field('Issue IDs', html`<input class="db-input" name="keys" placeholder="#${issue.key.split('-')[0]}-4, #${issue.key.split('-')[0]}-7" data-issue-mentions data-except="${issue.id}">`)}
-      ${button('Merge into this one', { tone: 'primary' })}
-    </form>
-  </details>
+  const firstOpen = options.statuses.find((s) => !s.closed);
+  const more = edit
+    ? html`<details class="is-more">
+  <summary class="db-btn is-more__btn" aria-label="More actions">${raw(icon('more', 16))}</summary>
+  <div class="is-pop is-menu" role="menu">
+    ${
+      issue.github
+        ? null
+        : options.githubReady
+          ? html`<form method="post" action="${action}" class="is-menu__row">${hidden}<input type="hidden" name="action" value="github"><button type="submit" class="is-menu__item" role="menuitem">${raw(icon('github', 16))}<span class="is-menu__text"><strong>Create GitHub issue</strong><small>With the error and steps, kept in sync.</small></span></button></form>`
+          : html`<a class="is-menu__item" role="menuitem" href="${context.basePath}/issues/settings#github">${raw(icon('github', 16))}<span class="is-menu__text"><strong>Connect GitHub</strong><small>Send issues to a repository and keep them in sync.</small></span></a>`
+    }
+    ${
+      issue.roadmap
+        ? html`<a class="is-menu__item" role="menuitem" href="${context.basePath}/roadmap?roadmap=${encodeURIComponent(issue.roadmap.id)}">${raw(icon('roadmap', 16))}<span class="is-menu__text"><strong>On ${issue.roadmap.name}</strong><small>Its card moves with the status.</small></span></a>`
+        : internal.length
+          ? moreItem(
+              'roadmap',
+              'Add to roadmap',
+              'A card on an internal roadmap.',
+              html`<form method="post" action="${action}" class="is-inline">${hidden}<input type="hidden" name="action" value="roadmap"><label><span class="db-sr">Roadmap</span>${select(
+                'roadmapId',
+                internal[0]!.id,
+                internal.map((r) => ({ value: r.id, label: r.name })),
+              )}</label>${button('Add')}</form>`,
+            )
+          : null
+    }
+    ${moreItem(
+      'layers',
+      'Merge duplicates',
+      'Fold repeat reports of the same problem into this one.',
+      html`<form method="post" action="${action}" class="is-inline">${hidden}<input type="hidden" name="action" value="merge"><input class="db-input is-grow" name="keys" placeholder="#${prefix}-4, #${prefix}-7" aria-label="Issue IDs to merge" data-issue-mentions data-except="${issue.id}">${button('Merge')}</form>`,
+    )}
+    ${
+      issue.status.closed
+        ? firstOpen
+          ? html`<form method="post" action="${action}" class="is-menu__row">${hidden}<input type="hidden" name="action" value="update"><input type="hidden" name="statusId" value="${firstOpen.id}"><button type="submit" class="is-menu__item" role="menuitem">${raw(icon('refresh', 16))}<span class="is-menu__text"><strong>Reopen</strong><small>Back to ${firstOpen.name}.</small></span></button></form>`
+          : null
+        : ignored
+          ? html`<form method="post" action="${action}" class="is-menu__row">${hidden}<input type="hidden" name="action" value="update"><input type="hidden" name="statusId" value="${ignored.id}"><button type="submit" class="is-menu__item" role="menuitem">${raw(icon('close', 16))}<span class="is-menu__text"><strong>Ignore</strong><small>Closes it without a fix.</small></span></button></form>`
+          : null
+    }
+  </div>
+</details>`
+    : null;
+
+  const actions = html`<div class="is-actions">
+  <button type="button" class="db-btn db-btn--primary" data-copy="is-agent-${issue.id}" data-agent-instruction>${raw(icon('code', 15))}<span>Send to coding agent</span></button>
+  <pre id="is-agent-${issue.id}" hidden>${agent}</pre>
   ${
-    ignored && issue.statusId !== ignored.id
-      ? html`<form method="post" action="${action}">${hidden}<input type="hidden" name="action" value="update"><input type="hidden" name="statusId" value="${ignored.id}">${button('Ignore', { glyph: 'close' })}</form>`
+    edit && !issue.parent
+      ? html`<details class="is-addsub">
+    <summary class="db-btn">${raw(icon('plus', 15))}<span>Add sub-issue</span></summary>
+    <div class="is-pop is-menu">
+      <a class="is-menu__item" href="${newSub}">${raw(icon('plus', 16))}<span class="is-menu__text"><strong>New sub-issue</strong><small>Write a new bug, request or task under this one.</small></span></a>
+      ${moreItem('search', 'Add an existing issue', 'Find one by name or ID and put it under this one.', attachForm)}
+    </div>
+  </details>`
       : null
   }
-</div>`
-    : null;
+  ${issue.github ? html`<a class="db-btn" href="${raw(safeHref(issue.github.url))}" target="_blank" rel="noopener">${raw(icon('github', 15))}<span>#${String(issue.github.number)}</span></a>` : null}
+  ${more}
+</div>`;
 
   const title = edit
     ? html`<details class="is-edit is-edit--title">
@@ -450,29 +521,35 @@ export function issuePanel(
   }
 </section>`;
 
-  const subs = html`<section class="is-section">
-  <div class="is-section__head"><h3>Sub-issues</h3>${
-    edit && !issue.parent
-      ? html`<details class="is-edit"><summary class="is-link">Add</summary>
-    <form method="post" action="${action}" class="is-edit__form">${hidden}<input type="hidden" name="action" value="sub">
-      <input class="db-input" name="title" placeholder="A new sub-issue's title, or #${issue.key.split('-')[0]}-4 for one that exists" maxlength="200" required aria-label="Sub-issue" data-issue-mentions data-except="${issue.id}">
-      ${button('Add', { tone: 'primary' })}
-    </form></details>`
-      : null
-  }</div>
+  const done = issue.subIssues.filter((sub) => sub.status.closed).length;
+  const subs = issue.parent
+    ? null
+    : html`<section class="is-section" id="is-subs">
+  <div class="is-section__head"><h3>Sub-issues${issue.subIssues.length ? ` · ${done} of ${issue.subIssues.length} done` : ''}</h3></div>
   ${
     issue.subIssues.length
-      ? html`<ul class="is-subs">${join(
-          issue.subIssues.map(
-            (sub) =>
-              html`<li><a href="${raw(safeHref(issuesHref(context, { ...options.filters, issue: sub.id })))}">${kindIcon(sub.kind)}<span class="is-key">${sub.key}</span><span class="is-subs__title">${sub.title}</span>${statusChip(sub.status)}</a>${
-                edit
-                  ? html`<form method="post" action="${context.basePath}/issues/${encodeURIComponent(sub.id)}">${hidden}<input type="hidden" name="action" value="update"><input type="hidden" name="parentId" value=""><button class="is-x" type="submit" aria-label="Take ${sub.key} out">${raw(icon('close', 13))}</button></form>`
-                  : null
-              }</li>`,
-          ),
-        )}</ul>`
-      : html`<p class="db-muted">${issue.parent ? 'Sub-issues go one level deep.' : 'None yet.'}</p>`
+      ? html`<div class="is-progress" role="progressbar" aria-label="Sub-issues done" aria-valuemin="0" aria-valuemax="${String(issue.subIssues.length)}" aria-valuenow="${String(done)}"><i style="width:${String(Math.round((done / issue.subIssues.length) * 100))}%"></i></div>
+  <ul class="is-subs">${join(
+    issue.subIssues.map(
+      (sub) =>
+        html`<li><a href="${raw(safeHref(issuesHref(context, { ...options.filters, issue: sub.id })))}">${kindIcon(sub.kind)}<span class="is-key">${sub.key}</span><span class="is-subs__title">${sub.title}</span>${statusChip(sub.status)}</a>${
+          edit
+            ? html`<form method="post" action="${context.basePath}/issues/${encodeURIComponent(sub.id)}">${hidden}<input type="hidden" name="action" value="update"><input type="hidden" name="parentId" value=""><button class="is-x" type="submit" aria-label="Take ${sub.key} out">${raw(icon('close', 13))}</button></form>`
+            : null
+        }</li>`,
+    ),
+  )}</ul>`
+      : edit
+        ? null
+        : html`<p class="db-muted">None yet.</p>`
+  }
+  ${
+    edit
+      ? html`<div class="is-subadd">
+    <a class="is-subadd__btn" href="${newSub}">${raw(icon('plus', 14))}<span>New sub-issue</span></a>
+    <details class="is-subadd__find"><summary class="is-subadd__btn">${raw(icon('search', 14))}<span>Add an existing issue</span></summary>${attachForm}</details>
+  </div>`
+      : null
   }
 </section>`;
 

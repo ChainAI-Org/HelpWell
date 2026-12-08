@@ -482,7 +482,14 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
         return roadmapScreens(config.db, context, segments.slice(1), url, request);
 
       case 'issues':
-        return issuesScreens(config, context, segments.slice(1), url, settings);
+        return issuesScreens(
+          config,
+          context,
+          segments.slice(1),
+          url,
+          settings,
+          request.headers.get('cookie'),
+        );
 
       case 'engage':
         // The list, the gallery, the editor and results: pages/engage.ts.

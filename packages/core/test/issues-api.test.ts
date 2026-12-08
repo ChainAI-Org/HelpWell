@@ -178,6 +178,21 @@ describe('admin routes', () => {
     expect((await visitor.call('/admin/issues')).status).toBe(401);
   });
 
+  it('keeps a dragged order, and lists by it', async () => {
+    const make = async (title: string) =>
+      ((await (await admin.call('/admin/issues', { body: { title } })).json()) as { id: string })
+        .id;
+    const a = await make('First');
+    const b = await make('Second');
+    const ok = await admin.call('/admin/issues/order', { body: { ids: [b, a], moved: b } });
+    expect(ok.status).toBe(200);
+    const list = (await (await admin.call('/admin/issues?sort=manual')).json()) as {
+      issues: { title: string }[];
+    };
+    expect(list.issues.map((i) => i.title)).toEqual(['Second', 'First']);
+    expect((await admin.call('/admin/issues/order', { body: { ids: [] } })).status).toBe(400);
+  });
+
   it('creates, changes and combines issues', async () => {
     const a = await (await admin.call('/admin/issues', { body: { title: 'Export spins' } })).json();
     const b = await (

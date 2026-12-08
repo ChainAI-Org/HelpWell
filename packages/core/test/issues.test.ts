@@ -30,6 +30,7 @@ import {
   listIssues,
   mergeIssues,
   openIssueCount,
+  orderIssues,
   recordCapturedErrors,
   removeIssuePerson,
   saveIssuePerson,
@@ -166,6 +167,42 @@ describe('sub-issues, Combine and merge', () => {
     expect(into?.people).toBe(1);
     expect((await getIssue(db, 'ACME-1', opts))?.id).toBe(b);
     expect((await listIssues(db, opts)).map((i) => i.id)).not.toContain(a);
+  });
+});
+
+describe('your order, from dragging', () => {
+  it('keeps a dragged order, nests an issue, moves a sub-issue out, and finds only free issues', async () => {
+    const a = await createIssue(db, { title: 'Alpha' });
+    const b = await createIssue(db, { title: 'Beta' });
+    const c = await createIssue(db, { title: 'Gamma' });
+    await orderIssues(db, { ids: [c, a, b], moved: c });
+    const order = async () =>
+      (await listIssues(db, { ...opts, sort: 'manual' })).map((i) => i.title);
+    expect(await order()).toEqual(['Gamma', 'Alpha', 'Beta']);
+
+    // Dropped among Alpha's sub-issues: Beta becomes one, then goes first.
+    const s1 = await createIssue(db, { title: 'Alpha one', parentId: a });
+    await orderIssues(db, { ids: [b, s1], parentId: a, moved: b });
+    expect((await getIssue(db, a, opts))?.subIssues.map((i) => i.title)).toEqual([
+      'Beta',
+      'Alpha one',
+    ]);
+    expect(await order()).toEqual(['Gamma', 'Alpha']);
+
+    // Only issues that are neither a sub-issue nor have their own can be attached.
+    expect((await searchIssues(db, '', { ...opts, free: true })).map((i) => i.title)).toEqual([
+      'Gamma',
+    ]);
+
+    // Dragged back out to the top, between Gamma and Alpha.
+    await orderIssues(db, { ids: [c, b, a], moved: b });
+    expect(await order()).toEqual(['Gamma', 'Beta', 'Alpha']);
+    expect((await getIssue(db, b, opts))?.parentId).toBeNull();
+
+    // An issue with sub-issues of its own cannot go under another.
+    await expect(orderIssues(db, { ids: [a, s1], parentId: c, moved: a })).rejects.toThrow(
+      /sub-issues of its own/,
+    );
   });
 });
 

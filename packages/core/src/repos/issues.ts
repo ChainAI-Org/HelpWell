@@ -396,7 +396,7 @@ export interface ListIssuesOptions extends IssueReadOptions {
   /** Words in the title, description, message or path, or an issue's key. */
   q?: string;
   /** `people` (the default, most reached first), `recent` (last seen) or `newest` (created). */
-  sort?: 'people' | 'recent' | 'newest';
+  sort?: 'people' | 'recent' | 'newest' | 'manual';
   /** Sub-issues show under their issue, not in the list, unless this is set. */
   includeSubIssues?: boolean;
   /** Only sub-issues of this one. */
@@ -503,11 +503,17 @@ export async function listIssues(db: Db, options: ListIssuesOptions): Promise<Is
     );
   }
   const order =
-    options.sort === 'recent'
-      ? sql`i.last_seen DESC`
-      : options.sort === 'newest'
-        ? sql`i.created_at DESC`
-        : sql`i.people DESC, i.occurrences DESC, i.last_seen DESC`;
+    options.sort === 'manual'
+      ? // The team's own order, from dragging; issues never placed come after. Sub-issues
+        // never placed keep the order they were numbered in.
+        options.parentId
+        ? sql`i.sort_position NULLS LAST, i.number ASC`
+        : sql`i.sort_position NULLS LAST, i.last_seen DESC`
+      : options.sort === 'recent'
+        ? sql`i.last_seen DESC`
+        : options.sort === 'newest'
+          ? sql`i.created_at DESC`
+          : sql`i.people DESC, i.occurrences DESC, i.last_seen DESC`;
   const limit = Math.min(Math.max(options.limit ?? 200, 1), 500);
   const result = await db.execute(
     sql`${SELECT} WHERE ${sql.join(where, sql` AND `)} ORDER BY ${order} LIMIT ${limit}`,
@@ -569,7 +575,7 @@ export async function getIssue(
   const statuses = await listIssueStatuses(db);
   const summary = toSummary(row, statuses, options.prefix);
   const [subIssues, parentRow, events, links, refs, roadmapRows] = await Promise.all([
-    listIssues(db, { ...options, status: 'all', parentId: row.id, sort: 'newest' }),
+    listIssues(db, { ...options, status: 'all', parentId: row.id, sort: 'manual' }),
     row.parent_id
       ? db.execute(sql`SELECT id, number, title FROM helpwell.issues WHERE id = ${row.parent_id}`)
       : Promise.resolve(null),
@@ -654,7 +660,12 @@ export async function getIssue(
 export async function searchIssues(
   db: Db,
   q: string,
-  options: IssueReadOptions & { exceptId?: string | null; limit?: number },
+  options: IssueReadOptions & {
+    exceptId?: string | null;
+    limit?: number;
+    /** Only issues that can become a sub-issue: not one already, and with none of their own. */
+    free?: boolean;
+  },
 ): Promise<{ id: string; key: string; title: string; status: IssueStatus }[]> {
   const statuses = await listIssueStatuses(db);
   const term = q.trim().replace(/^#/, '');
@@ -664,6 +675,7 @@ export async function searchIssues(
     SELECT id, number, title, status_id FROM helpwell.issues
     WHERE merged_into IS NULL
       ${options.exceptId ? sql`AND id <> ${options.exceptId}` : sql``}
+      ${options.free ? sql`AND parent_id IS NULL AND NOT EXISTS (SELECT 1 FROM helpwell.issues c WHERE c.parent_id = helpwell.issues.id AND c.merged_into IS NULL)` : sql``}
       ${term ? (number !== null ? sql`AND (number = ${number} OR title ILIKE ${like})` : sql`AND title ILIKE ${like}`) : sql``}
     ORDER BY created_at DESC LIMIT ${Math.min(options.limit ?? 8, 20)}
   `);
@@ -912,6 +924,47 @@ export async function updateIssue(
     `);
   }
   return change;
+}
+
+/** Dragging in the list: one level, in its new order, and the issue that moved. */
+export interface OrderIssuesInput {
+  /** The top-level issues, or `parentId`'s sub-issues, in their new order. */
+  ids: string[];
+  parentId?: string | null;
+  /** The issue that was dragged: put under `parentId` (or out to the top) first. */
+  moved?: string | null;
+}
+
+/**
+ * Dragging an issue in the list. The one that moved goes under `parentId`, or
+ * out to the top level, by the same rules as anywhere else (sub-issues are one
+ * level deep); then each issue of that level takes its place in `ids`. Issues
+ * that are not on that level are left alone.
+ */
+export async function orderIssues(db: Db, input: OrderIssuesInput): Promise<void> {
+  const parentId = input.parentId || null;
+  const ids = [...new Set((input.ids ?? []).filter((id) => typeof id === 'string' && id))].slice(
+    0,
+    300,
+  );
+  if (!ids.length) throw bad('Say the order the issues go in.');
+  if (input.moved) {
+    const row = rowsOf<{ parent_id: string | null }>(
+      await db.execute(
+        sql`SELECT parent_id FROM helpwell.issues WHERE id = ${input.moved} AND merged_into IS NULL`,
+      ),
+    )[0];
+    if (!row) throw gone('That issue');
+    if ((row.parent_id ?? null) !== parentId) await updateIssue(db, input.moved, { parentId });
+  }
+  await db.execute(sql`
+    UPDATE helpwell.issues AS i SET sort_position = v.pos
+    FROM (VALUES ${sql.join(
+      ids.map((id, n) => sql`(${id}::text, ${n}::integer)`),
+      sql`,`,
+    )}) AS v(id, pos)
+    WHERE i.id = v.id AND i.parent_id IS NOT DISTINCT FROM ${parentId}::text
+  `);
 }
 
 /**
