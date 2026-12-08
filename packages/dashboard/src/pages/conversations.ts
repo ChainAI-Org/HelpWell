@@ -157,7 +157,12 @@ function toolbar(
 
 /* --------------------------------------------------------------- thread */
 
-export function conversationPage(context: DashboardContext, thread: ConversationThread): RawHtml {
+export function conversationPage(
+  context: DashboardContext,
+  thread: ConversationThread,
+  /** The Issues box (pages/issues.ts), when Issues is on this dashboard. */
+  issues: RawHtml | null = null,
+): RawHtml {
   const base = `${context.basePath}/conversations/${encodeURIComponent(thread.id)}`;
 
   return html`
@@ -234,6 +239,7 @@ export function conversationPage(context: DashboardContext, thread: Conversation
 
       <div style="margin-top:14px">${button('Save', { tone: 'primary', glyph: 'check' })}</div>
     </form>
+    ${issues}
   </aside>
 
   ${card(

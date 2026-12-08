@@ -37,6 +37,7 @@ const SCREENS = [
   '/connections',
   '/webhooks',
   '/engage',
+  '/issues/settings',
 ];
 
 interface ZodLike {
@@ -162,7 +163,10 @@ describe('settings coverage', () => {
       for (const path of attributes(page, 'data-config-only')) shownConfigOnly.add(path);
     }
 
-    const missing = LEAVES.filter((leaf) => !bound.has(leaf) && !(leaf in CONFIG_ONLY));
+    // A control that sets a whole object (the GitHub project Issues connects) covers its leaves.
+    const covered = (leaf: string) =>
+      bound.has(leaf) || [...bound].some((path) => leaf.startsWith(`${path}.`));
+    const missing = LEAVES.filter((leaf) => !covered(leaf) && !(leaf in CONFIG_ONLY));
     expect(missing, 'settings with no control and no CONFIG_ONLY entry').toEqual([]);
 
     const notShown = Object.keys(CONFIG_ONLY).filter((path) => !shownConfigOnly.has(path));
@@ -201,7 +205,9 @@ describe('settings coverage', () => {
         ).not.toThrow();
       }
       for (const path of [...attributes(page, 'data-patch'), ...attributes(page, 'data-setting')]) {
-        if (!LEAVES.includes(path) && !grouped.has(path)) stale.push(`${screen}: ${path}`);
+        const isObject = LEAVES.some((leaf) => leaf.startsWith(`${path}.`));
+        if (!LEAVES.includes(path) && !grouped.has(path) && !isObject)
+          stale.push(`${screen}: ${path}`);
       }
     }
     expect(stale).toEqual([]);

@@ -34,6 +34,7 @@ import { EVAL_RUN_JS } from './evals.js';
 import { FORMS_JS } from './forms.js';
 import { GREETING_FIELDS_JS } from './greeting-fields.js';
 import { HELP_CENTER_DRAFT_JS } from './help-center-draft.js';
+import { ISSUES_JS } from './issues.js';
 import { KNOWLEDGE_IMPORT_JS } from './knowledge-import.js';
 import { MODEL_PICKER_JS } from './model-picker.js';
 import { PREVIEW_FRAME_JS } from './preview-frame.js';
@@ -72,6 +73,7 @@ const SOURCES = {
   'preview-frame': PREVIEW_FRAME_JS,
   'changelog-preview': CHANGELOG_PREVIEW_JS,
   'publish-all': PUBLISH_ALL_JS,
+  issues: ISSUES_JS,
 } as const;
 
 export type ClientScriptName = keyof typeof SOURCES;

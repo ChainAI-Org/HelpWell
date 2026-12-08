@@ -31,6 +31,7 @@ const SCREENS = [
   '/connections',
   '/webhooks',
   '/engage',
+  '/issues/settings',
 ];
 
 /** Each leaf of the Settings JSON: objects are walked, anything else is a setting. */

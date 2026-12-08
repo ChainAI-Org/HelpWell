@@ -49,6 +49,9 @@ import {
   getChangelogEntry,
   getConversation,
   getRoadmap,
+  issuesForConversation,
+  issuesForRoadmapItems,
+  issuesFromRoadmapItems,
   listChangelog,
   listConversations,
   listFields,
@@ -78,6 +81,7 @@ import { serveClientScript } from './client/index.js';
 import { button, empty } from './components.js';
 import { byMode, type ContentMode } from './content-mode.js';
 import type { ImportJobs } from './import-jobs.js';
+import { issuesPost, issuesScreens } from './issues-routes.js';
 import {
   can,
   type DashboardAccess,
@@ -99,6 +103,7 @@ import { evalsPost, evalsScreen } from './pages/evals.js';
 import { formsPost, formsScreen } from './pages/forms.js';
 import { gapDraftPost } from './pages/gap-draft.js';
 import { homePost, homeScreen, rootLocation, setupDismissed } from './pages/home.js';
+import { conversationIssuesBox } from './pages/issues.js';
 import { type GapFlash, gapsPage, isGapStatus } from './pages/knowledge.js';
 import { playbookPost, playbookScreen } from './pages/playbook.js';
 import {
@@ -154,6 +159,11 @@ export interface DashboardConfig extends ModelConfig {
    * sent there; public roadmaps never show it. Unset: none.
    */
   roadmapTracking?: RoadmapTracking;
+  /**
+   * What Issues talks to api.github.com with, with GITHUB_TOKEN from `env`. Defaults to the
+   * global fetch; tests pass a fake.
+   */
+  githubFetch?: typeof fetch;
   /**
    * The host's bounce checks for addresses visitors leave in the widget, shown on the widget's
    * Chat stage: whether new addresses are checked, how many checks are left, and the page where
@@ -411,6 +421,9 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
       if (section === 'gaps' && segments[1] && segments[2] === 'draft') {
         return gapDraftPost(config, context, segments[1], settings);
       }
+      if (section === 'issues') {
+        return issuesPost(config, store, context, segments.slice(1), request, settings);
+      }
       if (section === 'webhooks') {
         return webhooksPagePost(
           config.db,
@@ -467,6 +480,9 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
 
       case 'roadmap':
         return roadmapScreens(config.db, context, segments.slice(1), url, request);
+
+      case 'issues':
+        return issuesScreens(config, context, segments.slice(1), url, settings);
 
       case 'engage':
         // The list, the gallery, the editor and results: pages/engage.ts.
@@ -580,7 +596,19 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
           glyph: 'back',
         }),
       },
-      conversationPage(context, thread),
+      conversationPage(
+        context,
+        thread,
+        pageAllowed(context, 'issues')
+          ? conversationIssuesBox(
+              context,
+              thread.id,
+              await issuesForConversation(db, thread.id, {
+                prefix: (await store.get()).issues.keyPrefix,
+              }),
+            )
+          : null,
+      ),
     );
   }
 
@@ -707,7 +735,8 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
       roadmaps[0] ?? { id: '', name: 'Roadmap', visibility: 'internal', position: 0, itemCount: 0 };
     const board = await getRoadmap(db, { limitPerColumn: 200, roadmapId: current.id });
     // Tracked work is the team's own: only internal roadmaps link to it.
-    const tracking = current.visibility === 'internal' ? config.roadmapTracking : undefined;
+    const tracking =
+      current.visibility === 'internal' ? roadmapTrackingFor(config, context) : undefined;
     let tracked: RoadmapTrackedLinks | null = null;
     if (tracking) {
       const ids = ROADMAP_STATUSES.flatMap((status) => board[status].map((item) => item.id));
@@ -839,6 +868,46 @@ export interface RoadmapTracking {
 }
 export type { RoadmapTrackedLinks } from './pages/publishing.js';
 
+/**
+ * The tracker an internal roadmap links to: the host's own when it has one, otherwise this
+ * dashboard's Issues (each card's issue, its status and assignee; cards sent there become tasks).
+ * None when the host leaves Issues out.
+ */
+function roadmapTrackingFor(
+  config: DashboardConfig,
+  context: DashboardContext,
+): RoadmapTracking | undefined {
+  if (config.roadmapTracking) return config.roadmapTracking;
+  if (!pageAllowed(context, 'issues')) return undefined;
+  const store = new SettingsStore(config.db);
+  return {
+    noun: 'issue',
+    async links(_request, itemIds) {
+      const prefix = (await store.get()).issues.keyPrefix;
+      const issues = await issuesForRoadmapItems(config.db, itemIds, { prefix });
+      const links: RoadmapTrackedLinks = {};
+      for (const [itemId, issue] of Object.entries(issues)) {
+        links[itemId] = {
+          label: `${issue.key} · ${issue.status.name}`,
+          tone: issue.status.closed
+            ? 'good'
+            : issue.status.roadmapStage === 'in_progress'
+              ? 'info'
+              : 'accent',
+          assignee: issue.assignee?.name ?? null,
+          href: `${context.basePath}/issues?issue=${encodeURIComponent(issue.id)}`,
+        };
+      }
+      return links;
+    },
+    async track(_request, itemIds) {
+      return { done: await issuesFromRoadmapItems(config.db, itemIds) };
+    },
+    newHref: (roadmapId) =>
+      `${context.basePath}/issues/new?kind=task&roadmap=${encodeURIComponent(roadmapId)}`,
+  };
+}
+
 /* ----------------------------------------------------------------- posts */
 
 async function handlePost(
@@ -950,9 +1019,10 @@ async function handlePost(
       const back = roadmaps.some((r) => r.id === from) ? boardHref(from) : base;
       const ids = [...new Set(form.getAll('ids').map(String).filter(Boolean))].slice(0, 100);
       const internal = roadmaps.find((r) => r.id === from)?.visibility === 'internal';
-      if (!config.roadmapTracking || !internal || !can(context, 'configure') || ids.length === 0)
+      const tracking = roadmapTrackingFor(config, context);
+      if (!tracking || !internal || !can(context, 'configure') || ids.length === 0)
         return redirect(back);
-      const result = await config.roadmapTracking.track(request, ids).catch(() => ({ done: -1 }));
+      const result = await tracking.track(request, ids).catch(() => ({ done: -1 }));
       return redirect(`${back}${back.includes('?') ? '&' : '?'}tracked=${result.done}`);
     }
 

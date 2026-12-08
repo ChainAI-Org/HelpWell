@@ -128,6 +128,7 @@ export type NavKey =
   | 'gaps'
   | 'changelog'
   | 'roadmap'
+  | 'issues'
   | 'engage'
   | 'forms'
   | 'reports'
@@ -180,6 +181,7 @@ const GROUPS: { title: string; items: NavItem[]; foot?: boolean }[] = [
   {
     title: 'Your product',
     items: [
+      { key: 'issues', label: 'Issues', href: '/issues', icon: 'bug' },
       { key: 'changelog', label: 'Changelog', href: '/changelog', icon: 'changelog' },
       { key: 'roadmap', label: 'Roadmap', href: '/roadmap', icon: 'roadmap' },
     ],
@@ -226,6 +228,13 @@ const SECTION_TABS: Partial<
       { key: 'evals', label: 'Test', href: '/evals' },
     ],
   },
+  issues: {
+    title: 'Issues',
+    tabs: [
+      { key: 'issues', label: 'Issues', href: '/issues' },
+      { key: 'issues', label: 'Settings', href: '/issues/settings' },
+    ],
+  },
   settings: {
     title: 'Settings',
     tabs: [
@@ -252,6 +261,8 @@ export interface PageHeader {
    * `title` still names the browser tab.
    */
   lead?: RawHtml | null;
+  /** Which of the section's tabs is open, by its href, when two tabs share a page (Issues). */
+  tab?: string;
 }
 
 /**
@@ -285,7 +296,7 @@ ${rail(context, nav).value}`
 }
   <main id="main" class="db-main">
     ${topHeader(context, sectionHeader(context, nav, header))}
-    ${sectionTabs(context, nav)}
+    ${sectionTabs(context, nav, header.tab)}
     <div class="db-page">
 ${body.value}
     </div>
@@ -303,15 +314,17 @@ function sectionHeader(context: DashboardContext, nav: NavKey, header: PageHeade
 }
 
 /** The section's tabs, the open page marked. A host that embeds the pages draws its own. */
-function sectionTabs(context: DashboardContext, nav: NavKey): string {
+function sectionTabs(context: DashboardContext, nav: NavKey, open?: string): string {
   const section = context.embedded ? undefined : SECTION_TABS[navParent(nav)];
   if (!section) return '';
   const tabs = section.tabs.filter((tab) => pageAllowed(context, tab.key));
   if (tabs.length < 2) return '';
+  const current = (tab: { key: NavKey; href: string }) =>
+    open ? tab.href === open : tab === tabs.find((t) => t.key === nav);
   return `<nav class="db-pagetabs" aria-label="${escapeHtml(section.title)}">${tabs
     .map(
       (tab) =>
-        `<a href="${escapeHtml(link(context.basePath, tab.href))}"${tab.key === nav ? ' aria-current="page"' : ''}>${escapeHtml(tab.label)}</a>`,
+        `<a href="${escapeHtml(link(context.basePath, tab.href))}"${current(tab) ? ' aria-current="page"' : ''}>${escapeHtml(tab.label)}</a>`,
     )
     .join('')}</nav>`;
 }

@@ -1,0 +1,920 @@
+/**
+ * Issues: the list and board (`/issues`), an issue's side panel
+ * (`/issues?issue=<id>`), New issue (`/issues/new`) and the settings
+ * (`/issues/settings`). The store is @helpwell/core's repos/issues.ts; the
+ * posts are issues-routes.ts.
+ *
+ * The list groups what went wrong and what the team means to do: errors the
+ * widget captured, bugs and requests from conversations, and tasks added by
+ * hand. Selecting one opens its panel: status, assignee, due date and
+ * estimate, GitHub, the roadmap, merging, the description with `#` links,
+ * sub-issues, the error itself and the conversations it came from.
+ */
+
+import type {
+  GithubPerson,
+  IssueDetail,
+  IssuePerson,
+  IssueStatus,
+  IssueSummary,
+  RoadmapSummary,
+} from '@helpwell/core/repos';
+import { ISSUE_KIND_LABELS, ISSUE_REF, type IssueKind } from '@helpwell/core/repos';
+import type { Settings } from '@helpwell/core/settings';
+import { html, icon, join, type RawHtml, raw, renderMarkdown, safeHref } from '@helpwell/ui';
+import { clientScript } from '../client/index.js';
+import {
+  button,
+  card,
+  empty,
+  field,
+  formatDate,
+  notice,
+  relativeTime,
+  searchBox,
+  select,
+  settingsGroup,
+  subCard,
+  textInput,
+  toggle,
+} from '../components.js';
+import { can, type DashboardContext } from '../layout.js';
+
+export interface IssueFilters {
+  view: 'list' | 'board';
+  status: string;
+  kind: string;
+  assignee: string;
+  q: string;
+  sort: 'people' | 'recent' | 'newest';
+}
+
+const KIND_GLYPH: Record<IssueKind, string> = { bug: 'bug', feature: 'star', task: 'task' };
+
+/** The query string for these filters, with changes. */
+export function issuesHref(
+  context: Pick<DashboardContext, 'basePath'>,
+  filters: Partial<IssueFilters> & { issue?: string | null; notice?: string | null },
+): string {
+  const params = new URLSearchParams();
+  if (filters.view && filters.view !== 'list') params.set('view', filters.view);
+  if (filters.status && filters.status !== 'open') params.set('status', filters.status);
+  if (filters.kind) params.set('kind', filters.kind);
+  if (filters.assignee) params.set('assignee', filters.assignee);
+  if (filters.q) params.set('q', filters.q);
+  if (filters.sort && filters.sort !== 'people') params.set('sort', filters.sort);
+  if (filters.issue) params.set('issue', filters.issue);
+  if (filters.notice) params.set('notice', filters.notice);
+  const query = params.toString();
+  return `${context.basePath}/issues${query ? `?${query}` : ''}`;
+}
+
+function statusChip(status: IssueStatus): RawHtml {
+  return html`<span class="is-status is-status--${status.color}">${status.name}</span>`;
+}
+
+function kindChip(kind: IssueKind): RawHtml {
+  return html`<span class="is-kind is-kind--${kind}">${raw(icon(KIND_GLYPH[kind], 13))}${ISSUE_KIND_LABELS[kind]}</span>`;
+}
+
+function kindIcon(kind: IssueKind): RawHtml {
+  return html`<span class="is-kindicon is-kindicon--${kind}" title="${ISSUE_KIND_LABELS[kind]}">${raw(icon(KIND_GLYPH[kind], 15))}</span>`;
+}
+
+function who(person: IssuePerson | null): RawHtml {
+  if (!person) return html`<span class="db-muted">Unassigned</span>`;
+  const initials =
+    person.name
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0] ?? '')
+      .join('')
+      .toUpperCase() || '?';
+  return html`<span class="is-who"><span class="is-who__dot" aria-hidden="true">${initials}</span><span>${person.name}</span></span>`;
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/* --------------------------------------------------------------------- list */
+
+export interface IssuesPageData {
+  issues: IssueSummary[];
+  statuses: IssueStatus[];
+  people: IssuePerson[];
+  filters: IssueFilters;
+  selected: IssueDetail | null;
+  roadmaps: RoadmapSummary[];
+  githubReady: boolean;
+  noticeText: string | null;
+  errorText?: string | null;
+}
+
+export function issuesPage(context: DashboardContext, data: IssuesPageData): RawHtml {
+  const { filters } = data;
+  const edit = can(context, 'content');
+  const base = `${context.basePath}/issues`;
+  const counted = data.issues.length;
+
+  const filterForm = html`<form class="is-filters" method="get" action="${base}" data-autosubmit>
+  ${filters.view === 'board' ? html`<input type="hidden" name="view" value="board">` : null}
+  ${filters.q ? html`<input type="hidden" name="q" value="${filters.q}">` : null}
+  <label><span class="db-sr">Status</span>${select('status', filters.status, [
+    { value: 'open', label: 'Open' },
+    { value: 'closed', label: 'Closed' },
+    { value: 'all', label: 'All statuses' },
+    ...data.statuses.map((s) => ({ value: s.id, label: s.name })),
+  ])}</label>
+  <label><span class="db-sr">Type</span>${select('kind', filters.kind, [
+    { value: '', label: 'All types' },
+    { value: 'bug', label: 'Bugs' },
+    { value: 'feature', label: 'Feature requests' },
+    { value: 'task', label: 'Tasks' },
+  ])}</label>
+  <label><span class="db-sr">Assignee</span>${select('assignee', filters.assignee, [
+    { value: '', label: 'Anyone' },
+    { value: 'none', label: 'Unassigned' },
+    ...data.people.map((p) => ({ value: p.id, label: p.name })),
+  ])}</label>
+  <label><span class="db-sr">Sort</span>${select('sort', filters.sort, [
+    { value: 'people', label: 'By people affected' },
+    { value: 'recent', label: 'Last seen' },
+    { value: 'newest', label: 'Newest' },
+  ])}</label>
+  <button class="db-btn" type="submit">Apply</button>
+</form>`;
+
+  const viewSwitch = html`<div class="is-views db-segment" role="group" aria-label="View">
+  <a href="${raw(safeHref(issuesHref(context, { ...filters, view: 'list' })))}"${filters.view === 'list' ? raw(' aria-current="page"') : null}>${raw(icon('list', 15))}<span>List</span></a>
+  <a href="${raw(safeHref(issuesHref(context, { ...filters, view: 'board' })))}"${filters.view === 'board' ? raw(' aria-current="page"') : null}>${raw(icon('board', 15))}<span>Board</span></a>
+</div>`;
+
+  const toolbar = html`<div class="is-toolbar">
+  ${searchBox(base, filters.q, 'Search issues, pages or messages')}
+  ${filterForm}
+  <span class="is-toolbar__gap"></span>
+  ${viewSwitch}
+</div>`;
+
+  const body =
+    counted === 0
+      ? empty(
+          'bug',
+          filters.q || filters.kind || filters.assignee || filters.status !== 'open'
+            ? 'No issues match'
+            : 'No open issues',
+          filters.q || filters.kind || filters.assignee || filters.status !== 'open'
+            ? 'Try another filter.'
+            : 'Errors the widget catches on your site land here, grouped, with how many people they reached. Add a bug, feature request or task with New issue, or from a conversation.',
+          edit
+            ? button('New issue', { href: `${base}/new`, tone: 'primary', glyph: 'plus' })
+            : null,
+        )
+      : filters.view === 'board'
+        ? board(context, data)
+        : list(context, data);
+
+  const panel = data.selected
+    ? issuePanel(context, data.selected, {
+        statuses: data.statuses,
+        people: data.people,
+        roadmaps: data.roadmaps,
+        githubReady: data.githubReady,
+        filters,
+      })
+    : null;
+
+  return html`<div class="is-page${panel ? ' is-page--panel' : ''}">
+  <div class="is-main">
+    ${data.errorText ? notice('bad', data.errorText) : data.noticeText ? notice('good', data.noticeText) : null}
+    ${toolbar}
+    ${body}
+  </div>
+  ${panel}
+</div>
+${edit && counted > 0 && filters.view === 'list' ? bulkBar(context, data) : null}
+${clientScript(context, 'issues', { api: context.apiPath, base })}`;
+}
+
+function list(context: DashboardContext, data: IssuesPageData): RawHtml {
+  const edit = can(context, 'content');
+  const options = { locale: context.locale, timeZone: context.timeZone };
+  return html`<div class="db-card db-card--flush is-list">
+<table class="db-table is-table">
+  <thead><tr>
+    ${edit ? html`<th class="is-check"><input type="checkbox" data-issue-all aria-label="Select every issue"></th>` : null}
+    <th>Issue</th>
+    <th class="is-col-page is-col-wide">Page</th>
+    <th class="is-col-num">Affected</th>
+    <th class="is-col-num is-col-wide">Conversations</th>
+    <th class="is-col-wide">Last seen</th>
+    <th>Status</th>
+    <th>Assignee</th>
+  </tr></thead>
+  <tbody>
+  ${join(
+    data.issues.map((issue) => {
+      const href = issuesHref(context, { ...data.filters, issue: issue.id });
+      const selected = data.selected?.id === issue.id;
+      return html`<tr class="is-row${selected ? ' is-row--on' : ''}" data-href="${raw(safeHref(href))}">
+    ${edit ? html`<td class="is-check"><input type="checkbox" form="is-bulk" name="ids" value="${issue.id}" aria-label="Select ${issue.key}"></td>` : null}
+    <td class="is-issue">
+      ${kindIcon(issue.kind)}
+      <div class="is-issue__text">
+        <a href="${raw(safeHref(href))}" class="is-issue__title">${issue.title}</a>
+        <div class="is-issue__meta">
+          <span class="is-key">${issue.key}</span>
+          ${issue.subIssueCount ? html`<span class="is-subcount">${raw(icon('layers', 12))}${plural(issue.subIssueCount, 'sub-issue')}</span>` : null}
+          ${issue.regressedAt ? html`<span class="is-back">Came back</span>` : null}
+          <span class="is-sub${issue.origin === 'captured' ? ' is-sub--code' : ''}">${issue.sub}</span>
+        </div>
+      </div>
+    </td>
+    <td class="is-col-page is-col-wide"><span class="is-path" title="${issue.path ?? ''}">${issue.path ?? ''}</span></td>
+    <td class="is-col-num">${
+      issue.occurrences
+        ? html`<strong class="db-nums">${String(issue.people)}</strong><span class="is-small">${issue.people === 1 ? 'person' : 'people'}, ${plural(issue.occurrences, 'time')}</span>`
+        : html`<span class="db-muted">None</span>`
+    }</td>
+    <td class="is-col-num is-col-wide">${issue.conversations ? html`<strong class="db-nums">${String(issue.conversations)}</strong>` : html`<span class="db-muted">None</span>`}</td>
+    <td class="is-col-wide is-nowrap"><span>${relativeTime(issue.lastSeen, options)}</span><span class="is-small">since ${formatDate(issue.firstSeen, options)}</span></td>
+    <td>${statusChip(issue.status)}</td>
+    <td class="is-nowrap">${who(issue.assignee)}</td>
+  </tr>`;
+    }),
+  )}
+  </tbody>
+</table>
+</div>`;
+}
+
+function board(context: DashboardContext, data: IssuesPageData): RawHtml {
+  const edit = can(context, 'content');
+  const shown =
+    data.filters.status === 'open'
+      ? data.statuses.filter((s) => !s.closed)
+      : data.filters.status === 'closed'
+        ? data.statuses.filter((s) => s.closed)
+        : data.filters.status === 'all'
+          ? data.statuses
+          : data.statuses.filter((s) => s.id === data.filters.status);
+  return html`<div class="is-board" style="--is-cols:${String(Math.max(shown.length, 1))}">
+  ${join(
+    shown.map((status) => {
+      const cards = data.issues.filter((i) => i.statusId === status.id);
+      return html`<section class="is-col" data-status="${status.id}"${edit ? raw(' data-drop') : null} aria-label="${status.name}">
+    <header class="is-col__head">${statusChip(status)}<span class="is-col__count">${String(cards.length)}</span></header>
+    <div class="is-col__cards">
+    ${
+      cards.length
+        ? join(
+            cards.map(
+              (
+                issue,
+              ) => html`<a class="is-card" href="${raw(safeHref(issuesHref(context, { ...data.filters, issue: issue.id })))}" data-issue="${issue.id}"${edit ? raw(' draggable="true"') : null}>
+      <span class="is-card__top">${kindIcon(issue.kind)}<span class="is-key">${issue.key}</span>${issue.subIssueCount ? html`<span class="is-subcount">${raw(icon('layers', 12))}${String(issue.subIssueCount)}</span>` : null}</span>
+      <span class="is-card__title">${issue.title}</span>
+      <span class="is-card__foot">${who(issue.assignee)}${issue.dueOn ? html`<span class="is-small">Due ${formatDate(`${issue.dueOn}T12:00:00Z`, { locale: context.locale, timeZone: 'UTC' })}</span>` : null}${issue.people ? html`<span class="is-small">${plural(issue.people, 'person', 'people')}</span>` : null}</span>
+    </a>`,
+            ),
+          )
+        : html`<p class="is-col__empty">Nothing here.</p>`
+    }
+    </div>
+  </section>`;
+    }),
+  )}
+</div>
+<form id="is-move" method="post" action="${context.basePath}/issues/move" hidden><input type="hidden" name="id"><input type="hidden" name="statusId"></form>`;
+}
+
+function bulkBar(context: DashboardContext, data: IssuesPageData): RawHtml {
+  return html`<form id="is-bulk" class="is-bulk" method="post" action="${context.basePath}/issues/bulk" hidden>
+  <span class="is-bulk__count"><strong data-bulk-count>0</strong> selected</span>
+  <details class="is-bulk__combine">
+    <summary class="db-btn db-btn--primary">${raw(icon('layers', 15))}<span>Combine into sub-issues</span></summary>
+    <div class="is-pop">
+      <p class="is-pop__hint">One new issue, with the picked ones kept whole under it.</p>
+      ${field('Title of the new issue', textInput('title', '', { placeholder: 'What they have in common', maxLength: 200 }))}
+      ${field(
+        'Type',
+        select('kind', '', [
+          { value: '', label: 'Same as the picked ones' },
+          { value: 'bug', label: 'Bug' },
+          { value: 'feature', label: 'Feature request' },
+          { value: 'task', label: 'Task' },
+        ]),
+      )}
+      ${button('Combine', { tone: 'primary', name: 'action', value: 'combine' })}
+    </div>
+  </details>
+  <label class="is-bulk__pick"><span class="db-sr">Set status</span>${select('statusId', '', [
+    { value: '', label: 'Set status…' },
+    ...data.statuses.map((s) => ({ value: s.id, label: s.name })),
+  ])}</label>
+  <label class="is-bulk__pick"><span class="db-sr">Assign</span>${select('assigneeId', '', [
+    { value: '', label: 'Assign…' },
+    { value: 'none', label: 'Nobody' },
+    ...data.people.map((p) => ({ value: p.id, label: p.name })),
+  ])}</label>
+  ${button('Apply', { name: 'action', value: 'apply' })}
+  ${button('Merge into the first', { name: 'action', value: 'merge' })}
+  <input type="hidden" name="back" value="${issuesHref(context, data.filters)}">
+</form>`;
+}
+
+/* -------------------------------------------------------------------- panel */
+
+interface PanelOptions {
+  statuses: IssueStatus[];
+  people: IssuePerson[];
+  roadmaps: RoadmapSummary[];
+  githubReady: boolean;
+  filters: IssueFilters;
+}
+
+/** A description in Markdown, with `#ACME-12` turned into links to those issues. */
+export function descriptionHtml(
+  context: Pick<DashboardContext, 'basePath'>,
+  issue: Pick<IssueDetail, 'description' | 'refs'>,
+): string {
+  const byKey = new Map(issue.refs.map((ref) => [ref.key, ref]));
+  const linked = issue.description.replace(ISSUE_REF, (whole, key: string) => {
+    const ref = byKey.get(key);
+    return ref
+      ? `[#${key}](${context.basePath}/issues?issue=${encodeURIComponent(ref.id)})`
+      : whole;
+  });
+  return renderMarkdown(linked).html;
+}
+
+export function issuePanel(
+  context: DashboardContext,
+  issue: IssueDetail,
+  options: PanelOptions,
+): RawHtml {
+  const edit = can(context, 'content');
+  const action = `${context.basePath}/issues/${encodeURIComponent(issue.id)}`;
+  const back = issuesHref(context, { ...options.filters, issue: issue.id });
+  const close = issuesHref(context, options.filters);
+  const dates = { locale: context.locale, timeZone: context.timeZone };
+  const hidden = html`<input type="hidden" name="back" value="${back}">`;
+  const internal = options.roadmaps.filter((r) => r.visibility === 'internal');
+
+  const controls = edit
+    ? html`<div class="is-controls">
+  <form method="post" action="${action}" data-autosubmit class="is-control">${hidden}<input type="hidden" name="action" value="update">
+    <label><span>Status</span>${select(
+      'statusId',
+      issue.statusId,
+      options.statuses.map((s) => ({ value: s.id, label: s.name })),
+    )}</label><button class="db-btn" type="submit">Save</button></form>
+  <form method="post" action="${action}" data-autosubmit class="is-control">${hidden}<input type="hidden" name="action" value="update">
+    <label><span>Assignee</span>${select('assigneeId', issue.assignee?.id ?? '', [
+      { value: '', label: 'Nobody' },
+      ...options.people.map((p) => ({
+        value: p.id,
+        label: p.githubLogin ? `${p.name} (@${p.githubLogin})` : p.name,
+      })),
+    ])}</label><button class="db-btn" type="submit">Save</button></form>
+  <form method="post" action="${action}" class="is-control" data-change-submit>${hidden}<input type="hidden" name="action" value="update">
+    <label><span>Due</span><input class="db-input" type="date" name="dueOn" value="${issue.dueOn ?? ''}"></label><button class="db-btn" type="submit">Save</button></form>
+  <form method="post" action="${action}" class="is-control" data-change-submit>${hidden}<input type="hidden" name="action" value="update">
+    <label><span>Estimate</span><input class="db-input" name="estimate" value="${issue.estimate ?? ''}" placeholder="None" maxlength="30"></label><button class="db-btn" type="submit">Save</button></form>
+</div>`
+    : html`<p class="is-facts">${statusChip(issue.status)} ${who(issue.assignee)}</p>`;
+
+  const github = issue.github
+    ? html`<a class="db-btn" href="${raw(safeHref(issue.github.url))}" target="_blank" rel="noopener">${raw(icon('github', 15))}<span>${issue.github.repository}#${String(issue.github.number)}</span></a>`
+    : edit
+      ? options.githubReady
+        ? html`<form method="post" action="${action}">${hidden}<input type="hidden" name="action" value="github">${button('Create GitHub issue', { glyph: 'github' })}</form>`
+        : html`<a class="db-btn" href="${context.basePath}/issues/settings#github">${raw(icon('github', 15))}<span>Connect GitHub</span></a>`
+      : null;
+
+  const roadmap = issue.roadmap
+    ? html`<a class="db-btn" href="${context.basePath}/roadmap?roadmap=${encodeURIComponent(issue.roadmap.id)}">${raw(icon('roadmap', 15))}<span>On ${issue.roadmap.name}</span></a>`
+    : edit && internal.length
+      ? html`<form method="post" action="${action}" class="is-inline">${hidden}<input type="hidden" name="action" value="roadmap">
+    <label><span class="db-sr">Roadmap</span>${select(
+      'roadmapId',
+      internal[0]!.id,
+      internal.map((r) => ({ value: r.id, label: r.name })),
+    )}</label>${button('Add to roadmap', { glyph: 'roadmap' })}</form>`
+      : null;
+
+  const ignored = options.statuses.find((s) => s.id === 'ignored' && s.closed);
+  const actions = edit
+    ? html`<div class="is-actions">
+  ${github}
+  ${roadmap}
+  <details class="is-merge">
+    <summary class="db-btn">${raw(icon('layers', 15))}<span>Merge duplicates</span></summary>
+    <form method="post" action="${action}" class="is-pop">${hidden}<input type="hidden" name="action" value="merge">
+      <p class="is-pop__hint">The issues you name become this one: their conversations, occurrences and people move here.</p>
+      ${field('Issue IDs', html`<input class="db-input" name="keys" placeholder="#${issue.key.split('-')[0]}-4, #${issue.key.split('-')[0]}-7" data-issue-mentions data-except="${issue.id}">`)}
+      ${button('Merge into this one', { tone: 'primary' })}
+    </form>
+  </details>
+  ${
+    ignored && issue.statusId !== ignored.id
+      ? html`<form method="post" action="${action}">${hidden}<input type="hidden" name="action" value="update"><input type="hidden" name="statusId" value="${ignored.id}">${button('Ignore', { glyph: 'close' })}</form>`
+      : null
+  }
+</div>`
+    : null;
+
+  const title = edit
+    ? html`<details class="is-edit is-edit--title">
+  <summary><h2 class="is-panel__title">${issue.title}</h2><span class="db-sr">Edit the title</span></summary>
+  <form method="post" action="${action}" class="is-edit__form">${hidden}<input type="hidden" name="action" value="update">
+    <input class="db-input" name="title" value="${issue.title}" maxlength="200" required aria-label="Title">
+    ${button('Save', { tone: 'primary' })}
+  </form>
+</details>`
+    : html`<h2 class="is-panel__title">${issue.title}</h2>`;
+
+  const description = html`<section class="is-section">
+  <div class="is-section__head"><h3>Description</h3>${
+    edit
+      ? html`<details class="is-edit is-edit--desc"><summary class="is-link">${issue.description ? 'Edit' : 'Add'}</summary>
+    <form method="post" action="${action}" class="is-edit__form">${hidden}<input type="hidden" name="action" value="update">
+      <textarea class="db-textarea" name="description" rows="7" data-issue-mentions data-except="${issue.id}" placeholder="What happens, what should happen. Type # to link another issue.">${issue.description}</textarea>
+      ${button('Save', { tone: 'primary' })}
+    </form></details>`
+      : null
+  }</div>
+  ${
+    issue.description
+      ? html`<div class="is-desc hw-md">${raw(descriptionHtml(context, issue))}</div>`
+      : html`<p class="db-muted">No description yet.</p>`
+  }
+</section>`;
+
+  const subs = html`<section class="is-section">
+  <div class="is-section__head"><h3>Sub-issues</h3>${
+    edit && !issue.parent
+      ? html`<details class="is-edit"><summary class="is-link">Add</summary>
+    <form method="post" action="${action}" class="is-edit__form">${hidden}<input type="hidden" name="action" value="sub">
+      <input class="db-input" name="title" placeholder="A new sub-issue's title, or #${issue.key.split('-')[0]}-4 for one that exists" maxlength="200" required aria-label="Sub-issue" data-issue-mentions data-except="${issue.id}">
+      ${button('Add', { tone: 'primary' })}
+    </form></details>`
+      : null
+  }</div>
+  ${
+    issue.subIssues.length
+      ? html`<ul class="is-subs">${join(
+          issue.subIssues.map(
+            (sub) =>
+              html`<li><a href="${raw(safeHref(issuesHref(context, { ...options.filters, issue: sub.id })))}">${kindIcon(sub.kind)}<span class="is-key">${sub.key}</span><span class="is-subs__title">${sub.title}</span>${statusChip(sub.status)}</a>${
+                edit
+                  ? html`<form method="post" action="${context.basePath}/issues/${encodeURIComponent(sub.id)}">${hidden}<input type="hidden" name="action" value="update"><input type="hidden" name="parentId" value=""><button class="is-x" type="submit" aria-label="Take ${sub.key} out">${raw(icon('close', 13))}</button></form>`
+                  : null
+              }</li>`,
+          ),
+        )}</ul>`
+      : html`<p class="db-muted">${issue.parent ? 'Sub-issues go one level deep.' : 'None yet.'}</p>`
+  }
+</section>`;
+
+  const error =
+    issue.origin === 'captured' && issue.message
+      ? html`<section class="is-section">
+  <div class="is-section__head"><h3>The error</h3><span class="is-small">${plural(issue.occurrences, 'time')} · ${plural(issue.people, 'person', 'people')}</span></div>
+  <pre class="is-code">${issue.message}</pre>
+  ${typeof issue.detail.stack === 'string' && issue.detail.stack ? html`<details class="is-stack"><summary>Stack</summary><pre class="is-code">${issue.detail.stack}</pre></details>` : null}
+  ${
+    issue.occurrences_.length
+      ? html`<ul class="is-events">${join(
+          issue.occurrences_
+            .slice(0, 8)
+            .map(
+              (event) =>
+                html`<li><span>${relativeTime(event.at, dates)}</span><span class="is-path">${event.path ?? ''}</span><span class="db-muted">${event.browser ?? ''}</span>${
+                  event.contactId
+                    ? html`<a href="${context.basePath}/contacts/${encodeURIComponent(event.contactId)}">${event.contactName ?? 'Contact'}</a>`
+                    : html`<span class="db-muted">Visitor</span>`
+                }</li>`,
+            ),
+        )}</ul>`
+      : null
+  }
+</section>`
+      : null;
+
+  const conversations = issue.conversationList.length
+    ? html`<section class="is-section">
+  <div class="is-section__head"><h3>Conversations</h3><span class="is-small">${String(issue.conversationList.length)}</span></div>
+  <ul class="is-convos">${join(
+    issue.conversationList.map(
+      (c) =>
+        html`<li><a href="${context.basePath}/conversations/${encodeURIComponent(c.id)}"><strong>${c.contactName ?? 'Visitor'}</strong><span>${c.snippet || 'No message'}</span></a><span class="is-small">${relativeTime(c.at, dates)}</span></li>`,
+    ),
+  )}</ul>
+</section>`
+    : null;
+
+  const facts = html`<p class="is-facts">${
+    issue.origin === 'captured'
+      ? `Caught by the widget ${relativeTime(issue.firstSeen, dates)}, last seen ${relativeTime(issue.lastSeen, dates)}.`
+      : issue.origin === 'reported'
+        ? `Reported from a conversation ${relativeTime(issue.createdAt, dates)}.`
+        : issue.origin === 'github'
+          ? `Came in from GitHub ${relativeTime(issue.createdAt, dates)}.`
+          : `Added by the team ${relativeTime(issue.createdAt, dates)}.`
+  }${issue.regressedAt ? ` It came back after a fix ${relativeTime(issue.regressedAt, dates)}.` : ''}</p>`;
+
+  return html`<aside class="is-panel" aria-label="${issue.key}">
+  <div class="is-panel__top">
+    ${
+      issue.parent
+        ? html`<a class="is-back-link" href="${raw(safeHref(issuesHref(context, { ...options.filters, issue: issue.parent.id })))}">${raw(icon('back', 14))}<span>${issue.parent.key}</span></a>`
+        : null
+    }
+    <span class="is-key is-key--chip">${issue.key}</span>${statusChip(issue.status)}${edit ? null : kindChip(issue.kind)}
+    ${
+      edit
+        ? html`<form method="post" action="${action}" data-autosubmit class="is-kindform">${hidden}<input type="hidden" name="action" value="update"><label><span class="db-sr">Type</span>${select(
+            'kind',
+            issue.kind,
+            [
+              { value: 'bug', label: 'Bug' },
+              { value: 'feature', label: 'Feature request' },
+              { value: 'task', label: 'Task' },
+            ],
+          )}</label><button class="db-btn" type="submit">Save</button></form>`
+        : null
+    }
+    <a class="is-close" href="${raw(safeHref(close))}" aria-label="Close">${raw(icon('close', 16))}</a>
+  </div>
+  ${title}
+  ${facts}
+  ${controls}
+  ${actions}
+  ${description}
+  ${subs}
+  ${error}
+  ${conversations}
+</aside>`;
+}
+
+/* ---------------------------------------------------------------- New issue */
+
+export interface NewIssueValues {
+  title: string;
+  kind: IssueKind;
+  description: string;
+  statusId: string;
+  assigneeId: string;
+  dueOn: string;
+  estimate: string;
+  parentId: string;
+  roadmapId: string;
+  conversationId: string;
+}
+
+export function newIssuePage(
+  context: DashboardContext,
+  values: NewIssueValues,
+  options: {
+    statuses: IssueStatus[];
+    people: IssuePerson[];
+    roadmaps: RoadmapSummary[];
+    parent: { id: string; key: string; title: string } | null;
+    conversation: { id: string; who: string } | null;
+    error?: string | null;
+  },
+): RawHtml {
+  const internal = options.roadmaps.filter((r) => r.visibility === 'internal');
+  const kinds: { value: IssueKind; label: string; hint: string }[] = [
+    { value: 'bug', label: 'Bug', hint: 'Something is broken.' },
+    { value: 'feature', label: 'Feature request', hint: 'Something people want.' },
+    { value: 'task', label: 'Task', hint: 'Work the team means to do.' },
+  ];
+  return html`<form class="is-new db-card" method="post" action="${context.basePath}/issues/new">
+  ${options.error ? notice('bad', options.error) : null}
+  ${options.conversation ? html`<input type="hidden" name="conversationId" value="${options.conversation.id}"><p class="is-new__from">${raw(icon('conversations', 15))}<span>From the conversation with ${options.conversation.who}</span></p>` : null}
+  ${options.parent ? html`<input type="hidden" name="parentId" value="${options.parent.id}"><p class="is-new__from">${raw(icon('layers', 15))}<span>A sub-issue of ${options.parent.key} · ${options.parent.title}</span></p>` : null}
+  <fieldset class="is-kinds">
+    <legend class="db-field__label">Type</legend>
+    ${join(
+      kinds.map(
+        (kind) =>
+          html`<label class="is-kindpick"><input type="radio" name="kind" value="${kind.value}"${values.kind === kind.value ? raw(' checked') : null}><span class="is-kindpick__box">${kindIcon(kind.value)}<strong>${kind.label}</strong><span class="db-muted">${kind.hint}</span></span></label>`,
+      ),
+    )}
+  </fieldset>
+  ${field('Title', html`<input class="db-input" name="title" value="${values.title}" maxlength="200" required autofocus placeholder="What is wrong, or what to do">`)}
+  ${field(
+    'Description',
+    html`<textarea class="db-textarea" name="description" rows="8" data-issue-mentions placeholder="Steps, what should happen, links. Type # to link another issue.">${values.description}</textarea>`,
+    'Markdown works. #ID links another issue.',
+  )}
+  <div class="is-new__row">
+    ${field(
+      'Status',
+      select(
+        'statusId',
+        values.statusId,
+        options.statuses.map((s) => ({ value: s.id, label: s.name })),
+      ),
+    )}
+    ${field('Assignee', select('assigneeId', values.assigneeId, [{ value: '', label: 'Nobody' }, ...options.people.map((p) => ({ value: p.id, label: p.name }))]))}
+    ${field('Due', html`<input class="db-input" type="date" name="dueOn" value="${values.dueOn}">`)}
+    ${field('Estimate', html`<input class="db-input" name="estimate" value="${values.estimate}" maxlength="30" placeholder="2 days">`)}
+  </div>
+  ${
+    internal.length && !options.parent
+      ? field(
+          'Roadmap',
+          select('roadmapId', values.roadmapId, [
+            { value: '', label: 'Not on a roadmap' },
+            ...internal.map((r) => ({ value: r.id, label: r.name })),
+          ]),
+          'Only internal roadmaps: issues never go on the one customers see.',
+        )
+      : null
+  }
+  <div class="is-new__foot">
+    ${button('Cancel', { href: `${context.basePath}/issues` })}
+    ${button('Create issue', { tone: 'primary', glyph: 'plus' })}
+  </div>
+</form>
+${clientScript(context, 'issues', { api: context.apiPath, base: `${context.basePath}/issues` })}`;
+}
+
+/* ----------------------------------------------------------------- settings */
+
+export interface IssueSettingsData {
+  settings: Settings;
+  statuses: IssueStatus[];
+  people: IssuePerson[];
+  githubPeople: GithubPerson[] | null;
+  githubError: string | null;
+  tokenSet: boolean;
+  webhookSecretSet: boolean;
+  webhookUrl: string;
+  repository: string | null;
+  noticeText: string | null;
+  error: string | null;
+}
+
+const COLORS = ['red', 'purple', 'blue', 'orange', 'green', 'gray', 'pink', 'teal'];
+const STAGES = [
+  { value: '', label: 'No roadmap stage' },
+  { value: 'under_review', label: 'Under review' },
+  { value: 'planned', label: 'Planned' },
+  { value: 'in_progress', label: 'In progress' },
+  { value: 'shipped', label: 'Shipped' },
+];
+
+export function issueSettingsPage(context: DashboardContext, data: IssueSettingsData): RawHtml {
+  const issues = data.settings.issues;
+  const base = `${context.basePath}/issues/settings`;
+  const project = issues.project;
+
+  const capture = settingsGroup(
+    'capture',
+    'Catching errors',
+    'The widget already runs on your site, so it can see what breaks there.',
+    card(
+      null,
+      null,
+      toggle(
+        'Capture errors from the widget',
+        'JavaScript errors and unhandled promise rejections on pages with the widget become issues. The same error is one issue, counted by how often and by how many people. Only the message, the stack and the page path are kept.',
+        issues.captureErrors,
+        'issues.captureErrors',
+      ),
+      toggle(
+        'Reopen a fixed issue that comes back',
+        'An error seen again after its issue was closed as fixed goes back to the first open status. Ignored issues stay ignored.',
+        issues.reopenOnReturn,
+        'issues.reopenOnReturn',
+      ),
+    ),
+  );
+
+  const ids = settingsGroup(
+    'ids',
+    'Issue IDs',
+    null,
+    card(
+      null,
+      null,
+      field(
+        'ID prefix',
+        textInput('prefix', issues.keyPrefix, { patch: 'issues.keyPrefix', maxLength: 10 }),
+        `Issues are numbered ${issues.keyPrefix}-1, ${issues.keyPrefix}-2 and so on. Type # in a description to link one.`,
+      ),
+    ),
+  );
+
+  const statusRows = data.statuses.map(
+    (status, i) => html`<li class="is-strow">
+    <input type="hidden" name="id" value="${status.id}">
+    <label class="is-strow__name"><span class="db-sr">Name</span><input class="db-input" name="name" value="${status.name}" maxlength="40" required></label>
+    <label><span class="db-sr">Colour</span>${select(
+      'color',
+      status.color,
+      COLORS.map((c) => ({ value: c, label: c[0]!.toUpperCase() + c.slice(1) })),
+    )}</label>
+    <label class="is-strow__closed"><input type="checkbox" name="closed" value="${String(i)}"${status.closed ? raw(' checked') : null}><span>Closed</span></label>
+    <label><span class="db-sr">Roadmap stage</span>${select('roadmapStage', status.roadmapStage ?? '', STAGES)}</label>
+    <label><span class="db-sr">GitHub project status</span>${
+      project?.options.length
+        ? select('githubStatus', status.githubStatus ?? '', [
+            { value: '', label: 'No GitHub status' },
+            ...project.options.map((o) => ({ value: o.name, label: o.name })),
+          ])
+        : html`<input class="db-input" name="githubStatus" value="${status.githubStatus ?? ''}" placeholder="GitHub status" maxlength="80">`
+    }</label>
+    <span class="is-strow__move">
+      <button class="is-x" type="submit" name="move" value="up:${String(i)}" aria-label="Move ${status.name} up"${i === 0 ? raw(' disabled') : null}>${raw(icon('chevron', 13))}</button>
+      <button class="is-x" type="submit" name="remove" value="${String(i)}" aria-label="Remove ${status.name}">${raw(icon('trash', 13))}</button>
+    </span>
+  </li>`,
+  );
+  const statuses = settingsGroup(
+    'statuses',
+    'Statuses',
+    'Each status is open or closed, can move a card on an internal roadmap to a stage, and matches a status on your GitHub project.',
+    card(
+      null,
+      null,
+      html`<form method="post" action="${base}/statuses" class="is-statuses">
+  <ol class="is-strows">${join(statusRows)}</ol>
+  <div class="is-strow is-strow--new">
+    <label class="is-strow__name"><span class="db-sr">New status</span><input class="db-input" name="newName" placeholder="Add a status" maxlength="40"></label>
+  </div>
+  <div class="is-new__foot">${button('Save statuses', { tone: 'primary' })}</div>
+</form>`,
+    ),
+  );
+
+  const loginChoices = data.githubPeople?.length
+    ? [
+        { value: '', label: 'No GitHub username' },
+        ...data.githubPeople.map((p) => ({ value: p.login, label: `@${p.login}` })),
+      ]
+    : null;
+  const loginControl = (value: string) =>
+    loginChoices
+      ? select(
+          'githubLogin',
+          value,
+          loginChoices.some((c) => c.value === value)
+            ? loginChoices
+            : [...loginChoices, { value, label: `@${value}` }],
+        )
+      : html`<input class="db-input" name="githubLogin" value="${value}" placeholder="GitHub username" maxlength="39">`;
+  const people = settingsGroup(
+    'people',
+    'People',
+    'Who issues are assigned to. Each person’s GitHub username is who their issues are assigned to on GitHub, and an assignee set on GitHub comes back as them.',
+    card(
+      null,
+      data.githubPeople?.length
+        ? `The usernames come from the people who can be assigned issues in ${data.repository}.`
+        : data.githubError
+          ? data.githubError
+          : data.repository && data.tokenSet
+            ? null
+            : 'Connect GitHub below to pick usernames from your repository instead of typing them.',
+      data.people.length
+        ? html`<ul class="is-people">${join(
+            data.people.map(
+              (
+                person,
+              ) => html`<li><form method="post" action="${base}/people/${encodeURIComponent(person.id)}" class="is-person">
+      <label><span class="db-sr">Name</span><input class="db-input" name="name" value="${person.name}" maxlength="80" required></label>
+      <label><span class="db-sr">GitHub username</span>${loginControl(person.githubLogin ?? '')}</label>
+      ${button('Save', { name: 'action', value: 'save' })}
+      <button class="is-x" type="submit" name="action" value="remove" aria-label="Remove ${person.name}">${raw(icon('trash', 13))}</button>
+    </form></li>`,
+            ),
+          )}</ul>`
+        : null,
+      html`<form method="post" action="${base}/people" class="is-person is-person--new">
+  <label><span class="db-sr">Name</span><input class="db-input" name="name" placeholder="Name" maxlength="80"></label>
+  <label><span class="db-sr">GitHub username</span>${loginControl('')}</label>
+  ${button('Add person', { glyph: 'plus' })}
+</form>`,
+    ),
+  );
+
+  const repoHint = data.repository
+    ? `Issues go to ${data.repository}.`
+    : 'Set the repository issues go to: owner/name.';
+  const github = settingsGroup(
+    'github',
+    'GitHub',
+    'Send issues to GitHub, put them on a GitHub project, and keep status and assignee in step both ways.',
+    subCard(
+      'Repository and token',
+      null,
+      field(
+        'Repository',
+        textInput('repository', issues.repository, {
+          patch: 'issues.repository',
+          placeholder: data.settings.changelog.repo || 'owner/name',
+        }),
+        data.settings.changelog.repo && !issues.repository
+          ? `Empty: the changelog’s repository, ${data.settings.changelog.repo}.`
+          : repoHint,
+      ),
+      html`<div class="is-envrow"><span class="db-field__label">GITHUB_TOKEN</span>${
+        data.tokenSet
+          ? html`<span class="is-status is-status--green">Set</span>`
+          : html`<span class="is-status is-status--gray">Not set</span>`
+      }<span class="db-field__hint">A fine-grained token with Issues read and write on the repository, and Projects read and write on the organization for a project. It lives in your environment, never in settings.</span></div>`,
+      select(
+        'githubMode',
+        issues.githubMode,
+        [
+          { value: 'manual', label: 'Send an issue to GitHub when someone chooses' },
+          { value: 'auto', label: 'Send every new issue to GitHub as it arrives' },
+        ],
+        { patch: 'issues.githubMode' },
+      ),
+    ),
+    subCard(
+      'Project',
+      project
+        ? `New GitHub issues go on ${project.title}, and its Status column follows each issue’s status.`
+        : 'Paste a GitHub project’s address to put new GitHub issues on it.',
+      html`<form method="post" action="${base}/project" class="is-inline" data-setting="issues.project">
+  <label class="is-grow"><span class="db-sr">Project address</span><input class="db-input" name="project" value="${project?.url ?? ''}" placeholder="https://github.com/orgs/acme/projects/3"></label>
+  ${button(project ? 'Update' : 'Connect project', { glyph: 'github' })}
+  ${project ? button('Disconnect', { name: 'action', value: 'disconnect' }) : null}
+</form>`,
+      toggle(
+        'Add new GitHub issues to the project',
+        project
+          ? `Statuses on ${project.title}: ${project.options.map((o) => o.name).join(', ') || 'none found'}.`
+          : 'Once a project is connected, each new GitHub issue goes on it.',
+        issues.addToProject,
+        'issues.addToProject',
+      ),
+    ),
+    subCard(
+      'Sync back from GitHub',
+      'Closing, reopening or assigning a GitHub issue, or moving its card on the project, changes the issue here.',
+      html`<ol class="is-steps">
+  <li>In the repository on GitHub, open Settings, then Webhooks, then Add webhook.</li>
+  <li>Payload URL: <code>${data.webhookUrl}</code>. Content type: application/json.</li>
+  <li>Secret: the value of <code>GITHUB_WEBHOOK_SECRET</code> where HelpWell runs ${
+    data.webhookSecretSet
+      ? html`<span class="is-status is-status--green">Set</span>`
+      : html`<span class="is-status is-status--gray">Not set</span>`
+  }.</li>
+  <li>Pick “Let me select individual events”, tick Issues, and click Add webhook. For a project, add the same webhook to the organization with Projects v2 items ticked.</li>
+</ol>`,
+    ),
+  );
+
+  return html`${data.noticeText ? notice('good', data.noticeText) : null}
+${data.error ? notice('bad', data.error) : null}
+<div class="wg-groups">
+${capture}
+${ids}
+${statuses}
+${people}
+${github}
+</div>`;
+}
+
+/* ------------------------------------------------------------ conversations */
+
+/** The Issues box on a conversation's page: the issues it is on, Create issue and Add to an issue. */
+export function conversationIssuesBox(
+  context: DashboardContext,
+  conversationId: string,
+  issues: IssueSummary[],
+): RawHtml {
+  const edit = can(context, 'content');
+  return html`<section class="db-card is-convbox" aria-label="Issues">
+  <h2 class="db-card__title">Issues</h2>
+  ${
+    issues.length
+      ? html`<ul class="is-subs">${join(
+          issues.map(
+            (issue) =>
+              html`<li><a href="${context.basePath}/issues?issue=${encodeURIComponent(issue.id)}">${kindIcon(issue.kind)}<span class="is-key">${issue.key}</span><span class="is-subs__title">${issue.title}</span>${statusChip(issue.status)}</a></li>`,
+          ),
+        )}</ul>`
+      : html`<p class="db-card__hint">Not on an issue. Turn it into one when it is a bug or a request worth tracking.</p>`
+  }
+  ${
+    edit
+      ? html`<div class="is-convbox__actions">
+    ${button('Create issue', { href: `${context.basePath}/issues/new?conversation=${encodeURIComponent(conversationId)}`, glyph: 'plus' })}
+    <form method="post" action="${context.basePath}/issues/attach" class="is-inline">
+      <input type="hidden" name="conversationId" value="${conversationId}">
+      <label class="is-grow"><span class="db-sr">Issue ID</span><input class="db-input" name="key" placeholder="Add to an issue: #ID" data-issue-mentions required></label>
+      ${button('Add')}
+    </form>
+  </div>${clientScript(context, 'issues', { api: context.apiPath, base: `${context.basePath}/issues` })}`
+      : null
+  }
+</section>`;
+}
