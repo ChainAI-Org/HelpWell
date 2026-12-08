@@ -98,15 +98,39 @@ Or give your coding agent one prompt and let it do the install. The
 ## HelpWell Cloud
 
 The open source build is the AI side of support. [HelpWell Cloud](https://helpwell.ai)
-is the same product, hosted, with everything a team needs when people answer too.
+adds human live chat, Stripe and Slack integrations, complete email marketing
+automation powered with Resend, session recordings and playback with automatic
+bug discovery, and more!
 
-| | |
-|:--|:--|
-| <img src="docs/readme/cloud-escalation.webp" alt="HelpWell Cloud inbox: a teammate picks up a conversation the AI started, with the customer's Stripe plan and enriched company details beside it" width="100%"> | **Human escalation, with Stripe beside every chat**<br>Your team picks up where the AI stopped, in the same conversation, with the customer's Stripe plan, billing status and enriched company details right there. |
-| <img src="docs/readme/cloud-slack.webp" alt="HelpWell Cloud Slack settings: conversations sent to #support and #sales-leads, with teammates matched for direct messages" width="100%"> | **Slack**<br>Alerts in the channels you choose, and reply to customers or leave notes without leaving Slack. |
-| <img src="docs/readme/cloud-marketing.webp" alt="HelpWell Cloud journey builder and newsletter editor" width="100%"> | **Complete marketing automation, powered by Resend**<br>Journeys, newsletters written with AI from your changelog, A/B subjects, surveys and best-time sending, through your own Resend account. |
-| <img src="docs/readme/cloud-replay.webp" alt="HelpWell Cloud session replay: a visit played back with the error it hit marked on the timeline and listed beside it" width="100%"> | **Session replays with automatic error capture**<br>Watch what a customer did before they asked. Errors are captured and grouped into issues your coding agent can fix. |
-| <img src="docs/readme/cloud-reports.webp" alt="HelpWell Cloud reports across the whole workspace" width="100%"> | **Reports for the whole team**<br>Conversations, response times, AI resolution and email results across every product, plus enrichment that scores signups against your ideal customer. |
+### Human escalation, with Stripe beside every chat
+
+Your team picks up where the AI stopped, in the same conversation, with the customer's Stripe plan, billing status and enriched company details right there.
+
+<img src="docs/readme/cloud-escalation.webp" alt="HelpWell Cloud inbox: a teammate picks up a conversation the AI started, with the customer's Stripe plan and enriched company details beside it" width="100%">
+
+### Slack
+
+Alerts in the channels you choose, and reply to customers or leave notes without leaving Slack.
+
+<img src="docs/readme/cloud-slack.webp" alt="HelpWell Cloud Slack settings: conversations sent to #support and #sales-leads, with teammates matched for direct messages" width="100%">
+
+### Complete marketing automation, powered by Resend
+
+Journeys, newsletters written with AI from your changelog, A/B subjects, surveys and best-time sending, through your own Resend account.
+
+<img src="docs/readme/cloud-marketing.webp" alt="HelpWell Cloud journey builder and newsletter editor" width="100%">
+
+### Session replays with automatic error capture
+
+Watch what a customer did before they asked. Errors are captured and grouped into issues your coding agent can fix.
+
+<img src="docs/readme/cloud-replay.webp" alt="HelpWell Cloud session replay: a visit played back with the error it hit marked on the timeline and listed beside it" width="100%">
+
+### Reports for the whole team
+
+Conversations, response times, AI resolution and email results across every product, plus enrichment that scores signups against your ideal customer.
+
+<img src="docs/readme/cloud-reports.webp" alt="HelpWell Cloud reports across the whole workspace" width="100%">
 
 Also in Cloud: hosted help centers on your own domain, docs kept current from
 GitHub, team reports and a hosted MCP server for Claude, ChatGPT and Cursor.
