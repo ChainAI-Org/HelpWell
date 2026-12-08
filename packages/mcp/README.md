@@ -100,6 +100,10 @@ Run it from the repo HelpWell is installed in, or set `HELPWELL_PROJECT_DIR` to 
 | `list_segments` | The saved contact segments, their rules and member counts. |
 | `count_segment` | How many contacts a segment, or rules not yet saved, match. |
 | `run_evals` | Replay `helpwell/evals.json` through the agent and score it, failures first. |
+| `list_issues` | Errors the widget caught, bugs, feature requests and tasks, most people affected first. |
+| `read_issue` | One issue by id or key: description, error and stack, sub-issues and where it last happened. |
+| `create_issue` | Add a bug, feature or task. `#ACME-12` in the description links another issue. |
+| `update_issue` | Move an issue to another status, reassign it, or edit it. Follows to GitHub when it is there. |
 
 Articles are files, so a new or changed article arrives as a change in the repo for a person to review, the same as one written by hand. `generate_changelog`, `capture_screenshots` and `import_docs` run the repo's own `helpwell` CLI with `--json`, so they need `helpwell` installed there.
 

@@ -26,6 +26,7 @@ import {
 } from '@helpwell/core/repos';
 import { plainSnippet, searchArticles } from '@helpwell/core/search';
 import { sql } from 'drizzle-orm';
+import { createIssueTool, listIssuesTool, readIssueTool, updateIssueTool } from './issue-tools.js';
 import { type McpEnvironment, resolveEnvironment } from './project.js';
 import {
   captureScreenshotsTool,
@@ -333,6 +334,10 @@ export const TOOL_NAMES = [
   'list_segments',
   'count_segment',
   'run_evals',
+  'list_issues',
+  'read_issue',
+  'create_issue',
+  'update_issue',
 ] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -357,6 +362,10 @@ const HANDLERS: Record<ToolName, Handler> = {
   list_segments: (db) => listSegmentsTool(db),
   count_segment: countSegmentTool,
   run_evals: runEvalsTool,
+  list_issues: listIssuesTool,
+  read_issue: readIssueTool,
+  create_issue: createIssueTool,
+  update_issue: updateIssueTool,
 };
 
 export function isToolName(name: string): name is ToolName {

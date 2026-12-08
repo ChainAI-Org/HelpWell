@@ -311,6 +311,83 @@ export const TOOLS: Tool[] = [
       },
     },
   },
+  {
+    name: 'list_issues',
+    description:
+      'List the issues: errors the widget caught on the site (grouped, with how many people ' +
+      "hit each), bugs and feature requests from conversations, and the team's tasks. Most " +
+      'people affected first. Use it to pick what to fix next.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: {
+          type: 'string',
+          description: '"open" (the default), "closed", "all", or one status id.',
+        },
+        kind: { type: 'string', enum: ['bug', 'feature', 'task'] },
+        query: {
+          type: 'string',
+          description: 'Words in the title, error or page, or a key like ACME-12.',
+        },
+        sort: { type: 'string', enum: ['people', 'recent', 'newest'] },
+        limit: { type: 'integer', description: 'How many, 1-100. Defaults to 25.' },
+      },
+    },
+  },
+  {
+    name: 'read_issue',
+    description:
+      'Read one issue by id or key (e.g. "ACME-12"): its description, the error message and ' +
+      'stack, sub-issues, linked issues and when and where it last happened.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'The issue id or key.' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'create_issue',
+    description:
+      'Add an issue: a bug you found, a feature to build, or a task. Write "#ACME-12" in the ' +
+      'description to link another issue.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        kind: {
+          type: 'string',
+          enum: ['bug', 'feature', 'task'],
+          description: 'Defaults to "task".',
+        },
+        description: { type: 'string', description: 'Markdown.' },
+        status: {
+          type: 'string',
+          description: 'A status name or id. Defaults to the first open one.',
+        },
+        assignee: { type: 'string', description: "A person's GitHub username or name." },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'update_issue',
+    description:
+      'Change an issue: move it to another status (e.g. "Waiting on release" once the fix is ' +
+      'merged), reassign it, or edit its title, type or description. Follows to GitHub when ' +
+      'the issue is there and GITHUB_TOKEN is set.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The issue id or key.' },
+        status: { type: 'string', description: 'A status name or id.' },
+        assignee: { type: 'string', description: 'A GitHub username or name; "" unassigns.' },
+        title: { type: 'string' },
+        kind: { type: 'string', enum: ['bug', 'feature', 'task'] },
+        description: { type: 'string' },
+      },
+      required: ['id'],
+    },
+  },
 ];
 
 /**
