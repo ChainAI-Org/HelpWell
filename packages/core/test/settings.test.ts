@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Db } from '../src/db/client.js';
-import { migrate, schema } from '../src/db.js';
+import { loadMigrations, migrate, schema } from '../src/db.js';
 import {
   defaultSettings,
   mergeSettings,
@@ -37,6 +37,31 @@ describe('defaults', () => {
     expect(s.agent.spend.dailyCapUsd).toBeGreaterThan(0);
     expect(s.agent.spend.messagesPerConversation).toBeGreaterThan(0);
     expect(s.agent.spend.messagesPerVisitorPerHour).toBeGreaterThan(0);
+  });
+
+  it('takes chat messages of up to 10,000 characters', () => {
+    expect(s.agent.spend.maxMessageLength).toBe(10_000);
+  });
+
+  it('moves an install still on the old 2,000 default to 10,000, and leaves a chosen length', async () => {
+    const step = loadMigrations().find((m) => m.name.endsWith('longer_chat_messages'));
+    expect(step).toBeTruthy();
+    const client = new PGlite();
+    try {
+      const db = drizzle(client, { schema }) as unknown as Db;
+      await migrate(db);
+      const stored = async () => (await new SettingsStore(db).get()).agent.spend.maxMessageLength;
+
+      await new SettingsStore(db).update({ agent: { spend: { maxMessageLength: 2000 } } });
+      await db.execute(sql.raw(step!.sql));
+      expect(await stored()).toBe(10_000);
+
+      await new SettingsStore(db).update({ agent: { spend: { maxMessageLength: 5000 } } });
+      await db.execute(sql.raw(step!.sql));
+      expect(await stored()).toBe(5000);
+    } finally {
+      await client.close();
+    }
   });
 
   it('never asks an identified visitor for their email', () => {
@@ -179,9 +204,7 @@ describe('what the dashboard posts', () => {
   });
 
   it('refuses an accent that is not a hex colour, with a message the page can show', () => {
-    expect(() => parseSettings({ widget: { appearance: { accent: 'red' } } })).toThrow(
-      /hex colour/,
-    );
+    expect(() => parseSettings({ widget: { appearance: { accent: 'red' } } })).toThrow(/hex color/);
     expect(() =>
       parseSettings({ helpCenter: { theme: { accent: 'url(javascript:alert(1))' } } }),
     ).toThrow();

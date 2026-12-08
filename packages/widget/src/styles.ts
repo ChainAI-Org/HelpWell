@@ -28,13 +28,11 @@ export interface StyleOptions {
  * The tokens the widget refers to, in this stylesheet and in the views. Only
  * these go into the shadow root; the other hundred and forty stay out of it.
  * `--hw-accent` is not among them because the widget sets it itself, from
- * Appearance, in both themes.
+ * Appearance, in both themes; so are its tints (soft, line, hover and the deep
+ * text color), mixed from it, so nothing in the widget is HelpWell's purple
+ * unless the accent is.
  */
 export const WIDGET_TOKENS = [
-  '--hw-accent-hover',
-  '--hw-accent-soft',
-  '--hw-accent-line',
-  '--hw-deep-violet',
   '--hw-ink',
   '--hw-ink2',
   '--hw-muted',
@@ -78,6 +76,10 @@ ${cssVariables(':host', { only: WIDGET_TOKENS })}
 :host {
   --hw-accent: ${accent};
   --hw-accent-glow: ${hexToRgba(accent, 0.35)};
+  --hw-accent-hover: color-mix(in srgb, var(--hw-accent) 86%, #000);
+  --hw-accent-soft: color-mix(in srgb, var(--hw-accent) 12%, var(--hw-surface));
+  --hw-accent-line: color-mix(in srgb, var(--hw-accent) 42%, var(--hw-surface));
+  --hw-deep-violet: color-mix(in srgb, var(--hw-accent) 70%, var(--hw-ink));
   --hw-panel-radius: ${panelRadius}px;
   --hw-bubble-radius: ${bubble};
   /* The page's own Plus Jakarta Sans if it has one, else the copy the API
@@ -184,19 +186,28 @@ ${SKELETON_CSS}
 
 .launcher__badge {
   position: absolute;
-  top: -2px;
-  inset-inline-end: -2px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  top: -3px;
+  inset-inline-end: -3px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
   border-radius: 999px;
-  background: var(--hw-bad);
+  /*
+   * The badge sits on the launcher and the host page, never on the panel, so
+   * its ring is always white. It used to take the panel ground, which turned
+   * into a black ring whenever the visitor's device was in dark mode. The red
+   * is fixed for the same reason: the dark theme's soft error red made a pale
+   * salmon badge that white digits could not be read on.
+   */
+  background: linear-gradient(180deg, #ec4436, #cf2a1e);
   color: #fff;
+  box-shadow: 0 0 0 2px #fff, 0 2px 5px rgba(17, 12, 34, .28);
   font-size: 11px;
   font-weight: 700;
-  display: grid;
-  place-items: center;
-  border: 2px solid var(--hw-ground);
+  font-variant-numeric: tabular-nums;
+  /* The inherited 1.5 line box overflowed the badge and pushed digits down. */
+  line-height: 20px;
+  text-align: center;
 }
 
 .launcher__close { position: absolute; opacity: 0; transform: rotate(-90deg); }
@@ -541,6 +552,8 @@ ${SKELETON_CSS}
   animation: hw-bubble ${duration.message}ms ${easing.spring} both;
 }
 .bubble--rich { white-space: normal; }
+/* Already on screen when the thread is redrawn (a poll, a reaction): no second entrance. */
+.msgGroup--still .bubble, .bubble--still { animation: none; }
 @keyframes hw-bubble {
   from { opacity: 0; transform: translateY(${travel.message}px); }
   to { opacity: 1; transform: none; }
@@ -626,6 +639,90 @@ ${SKELETON_CSS}
 .iconBtn[aria-pressed='true'] { color: var(--hw-accent); background: var(--hw-accent-soft); }
 .iconBtn svg { width: 15px; height: 15px; }
 
+/*
+ * Emoji reactions in a conversation with a person. Chips sit under the
+ * message on its own side; the visitor's are tinted with the accent. The
+ * smile button beside a teammate's reply shows on hover or focus, and opens
+ * six quick emoji in a raised pill that springs up from it.
+ */
+.reacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+}
+.reacts--customer { justify-content: flex-end; }
+.reacts--indent { margin-inline-start: 32px; }
+.react {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hw-hairline);
+  background: var(--hw-surface);
+  color: var(--hw-ink2);
+  font-size: 13px;
+  line-height: 1;
+  box-shadow: 0 1px 2px rgba(15, 12, 30, .06);
+  transition: background ${duration.menuClose}ms ${easing.out},
+              border-color ${duration.menuClose}ms ${easing.out},
+              transform ${duration.menuClose}ms ${easing.out};
+}
+.react--new { animation: hw-react-pop ${duration.confirm}ms ${easing.spring} both; }
+.react b { font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+button.react:hover { transform: translateY(-1px); border-color: var(--hw-accent-line); }
+.react--mine {
+  background: var(--hw-accent-soft);
+  border-color: var(--hw-accent-line);
+  color: var(--hw-deep-violet);
+}
+@keyframes hw-react-pop {
+  from { opacity: 0; transform: scale(.6); }
+  to { opacity: 1; transform: none; }
+}
+.reactAnchor { position: relative; display: inline-flex; }
+.reactAdd { opacity: 0; transition: opacity ${duration.menuClose}ms ${easing.out}; }
+.reactAdd svg { width: 16px; height: 16px; }
+.msgGroup:hover .reactAdd, .reactAdd:focus-visible, .reacts--has .reactAdd,
+.reacts--open .reactAdd { opacity: 1; }
+.reacts--open .reactAdd { color: var(--hw-accent); background: var(--hw-accent-soft); }
+@media (hover: none) { .reactAdd { opacity: 1; } }
+.reactPicker {
+  position: absolute;
+  top: 50%;
+  inset-inline-start: calc(100% + 6px);
+  translate: 0 -50%;
+  z-index: 3;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--hw-hairline);
+  background: var(--hw-surface);
+  box-shadow: var(--hw-shadow-float);
+  transform-origin: 0 50%;
+}
+.reactPicker--enter { animation: hw-react-picker ${duration.menuOpen}ms ${easing.spring} both; }
+@keyframes hw-react-picker {
+  from { opacity: 0; transform: translateX(-6px) scale(.85); }
+  to { opacity: 1; transform: none; }
+}
+.reactPick {
+  display: grid;
+  place-items: center;
+  width: 32px; height: 32px;
+  border-radius: 999px;
+  font-size: 18px;
+  line-height: 1;
+  transition: transform ${duration.menuClose}ms ${easing.spring},
+              background ${duration.menuClose}ms ${easing.out};
+}
+.reactPick:hover, .reactPick:focus-visible { transform: scale(1.18); background: var(--hw-control); }
+.reactPick--mine { background: var(--hw-accent-soft); }
+
 .typing { display: flex; gap: 4px; align-items: center; padding: 4px 2px; }
 .typing i {
   width: 6px; height: 6px;
@@ -646,6 +743,18 @@ ${SKELETON_CSS}
 .handoff__button:hover:not(:disabled) { background: var(--hw-accent-line); }
 .handoff__button:disabled { color: var(--hw-muted); background: var(--hw-control); cursor: default; }
 
+.composer__limit {
+  flex: none;
+  margin: 0;
+  padding: 8px 16px 0;
+  border-top: 1px solid var(--hw-hairline);
+  background: var(--hw-surface);
+  color: var(--hw-bad);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.composer__limit[hidden] { display: none; }
+.composer__limit:not([hidden]) + .composer { border-top: 0; }
 .composer {
   flex: none;
   display: flex;
@@ -1088,7 +1197,7 @@ ${markdownBlockStyles('.bubble')}
   aspect-ratio: 16 / 9;
   padding: 12px 14px;
   border-radius: 12px;
-  background: linear-gradient(160deg, var(--hw-deep-violet), #1B1230);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--hw-accent) 55%, #120d1c), #141118);
   color: #fff;
   text-align: start;
 }
@@ -1109,15 +1218,189 @@ ${markdownBlockStyles('.bubble')}
 .hw-video__frame { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #000; }
 .hw-video__frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 
+/* ------------------------------------------------- knowledge and changelog */
+
+/* A block's own heading: the title in the ink, a link to everything at the end. */
+.blockHead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 2px 10px; }
+.blockHead__title { margin: 0; font-size: 14px; font-weight: 700; letter-spacing: -.01em; color: var(--hw-ink); }
+.blockHead__all { font-size: 12px; font-weight: 650; color: var(--hw-accent); }
+.blockHead__all:hover { text-decoration: underline; }
+
+/* The collection tints, as the help center names them; lavender is the widget's own accent. */
+.richRow, .kbTile { --tile: var(--hw-accent); }
+.richRow[data-tint='peach'] { --tile: #E8743B; }
+.richRow[data-tint='butter'] { --tile: #C99A06; }
+.richRow[data-tint='mint'] { --tile: #16A37A; }
+
+/* The changelog as a short post list: a small dated line, the title in bold, the excerpt as text. */
+.postList {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 16px;
+  background: var(--hw-surface);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--hw-ink) 5%, transparent), 0 8px 22px -18px rgba(0, 0, 0, .45), inset 0 0 0 1px color-mix(in srgb, var(--hw-ink) 7%, transparent);
+}
+.post {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 11px 12px;
+  border-radius: 12px;
+  text-align: start;
+  transition: background ${duration.menuClose}ms ${easing.out};
+}
+.post { position: relative; }
+a.post { color: inherit; text-decoration: none; }
+.post + .post::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  inset-inline: 12px;
+  height: 1px;
+  background: color-mix(in srgb, var(--hw-ink) 7%, transparent);
+  transition: opacity ${duration.menuClose}ms ${easing.out};
+}
+.post:hover { background: var(--hw-inner); }
+.post:hover::before, .post:hover + .post::before { opacity: 0; }
+.post__when { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; color: var(--hw-accent); }
+.post__icon { width: 13px; height: 13px; }
+.post__title { font-size: 14px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; color: var(--hw-ink); }
+.post__excerpt {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--hw-ink2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Rows with an icon tile, on one raised surface. */
+.richList {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 16px;
+  background: var(--hw-surface);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--hw-ink) 5%, transparent), 0 8px 22px -18px rgba(0, 0, 0, .45), inset 0 0 0 1px color-mix(in srgb, var(--hw-ink) 7%, transparent);
+}
+.richRow {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 12px;
+  text-align: start;
+  transition: background ${duration.menuClose}ms ${easing.out};
+}
+button.richRow:hover { background: var(--hw-inner); }
+.richRow__icon, .richRow__thumb {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+}
+.richRow__icon {
+  display: grid;
+  place-items: center;
+  color: var(--tile);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--tile) 18%, var(--hw-surface)), color-mix(in srgb, var(--tile) 7%, var(--hw-surface)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tile) 16%, transparent);
+  transition: transform ${duration.menuOpen}ms ${easing.spring};
+}
+button.richRow:hover .richRow__icon { transform: scale(1.06); }
+.richRow__thumb { object-fit: cover; background: var(--hw-inner); }
+.richRow__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.richRow__title { font-size: 13.5px; font-weight: 650; color: var(--hw-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.richRow__meta { font-size: 11.5px; color: var(--hw-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.richRow__chevron { flex: none; color: var(--hw-muted); opacity: 0; transform: translateX(-4px); transition: opacity ${duration.menuClose}ms ${easing.out}, transform ${duration.menuClose}ms ${easing.out}; }
+.richRow__chevron svg { width: 14px; height: 14px; display: block; }
+button.richRow:hover .richRow__chevron { opacity: 1; transform: none; }
+
+/* The Help tab: a search under a wash of the accent, then the collections. */
+.helpHero {
+  position: relative;
+  margin: -4px -4px 4px;
+  padding: 16px 16px 14px;
+  border-radius: 20px;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--hw-accent) 22%, transparent), transparent 55%),
+    linear-gradient(180deg, color-mix(in srgb, var(--hw-accent) 9%, var(--hw-surface)), var(--hw-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hw-accent) 14%, transparent);
+}
+.helpHero__wash { position: absolute; inset: 0; opacity: .14; filter: saturate(0) brightness(.3); }
+.helpHero__title { position: relative; margin: 0; font-size: 17px; font-weight: 750; letter-spacing: -.015em; color: var(--hw-ink); }
+.helpHero__sub { position: relative; margin: 2px 0 12px; font-size: 12.5px; color: var(--hw-ink2); }
+.helpHero .searchbox { position: relative; background: var(--hw-surface); box-shadow: 0 10px 24px -18px rgba(0, 0, 0, .5), inset 0 0 0 1px color-mix(in srgb, var(--hw-ink) 8%, transparent); }
+
+.kbGrid { display: flex; flex-direction: column; gap: 8px; }
+.kbTile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border-radius: 16px;
+  text-align: start;
+  background:
+    radial-gradient(80% 140% at 0% 0%, color-mix(in srgb, var(--tile) 9%, transparent), transparent 60%),
+    var(--hw-surface);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--hw-ink) 5%, transparent), 0 8px 20px -18px rgba(0, 0, 0, .5), inset 0 0 0 1px color-mix(in srgb, var(--hw-ink) 7%, transparent);
+  transition: transform ${duration.menuOpen}ms ${easing.out}, box-shadow ${duration.menuOpen}ms ${easing.out};
+}
+.kbTile[data-tint='peach'] { --tile: #E8743B; }
+.kbTile[data-tint='butter'] { --tile: #C99A06; }
+.kbTile[data-tint='mint'] { --tile: #16A37A; }
+button.kbTile:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--hw-ink) 5%, transparent), 0 16px 30px -18px color-mix(in srgb, var(--tile) 55%, rgba(0, 0, 0, .4)), inset 0 0 0 1px color-mix(in srgb, var(--tile) 28%, transparent);
+}
+.kbTile__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  color: #fff;
+  background: linear-gradient(150deg, color-mix(in srgb, var(--tile) 82%, #fff), var(--tile) 55%, color-mix(in srgb, var(--tile) 70%, #000));
+  box-shadow: 0 8px 16px -8px color-mix(in srgb, var(--tile) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, .35);
+  transition: transform ${duration.menuOpen}ms ${easing.spring};
+}
+.kbTile__icon svg { width: 21px; height: 21px; }
+button.kbTile:hover .kbTile__icon { transform: rotate(-6deg) scale(1.05); }
+.kbTile__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.kbTile__title { font-size: 14px; font-weight: 700; letter-spacing: -.005em; color: var(--hw-ink); }
+.kbTile__desc { font-size: 12px; line-height: 1.4; color: var(--hw-ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kbTile__count { font-size: 11.5px; color: var(--hw-muted); }
+.kbTile__go { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 999px; color: var(--hw-muted); background: var(--hw-inner); transition: background ${duration.menuClose}ms ${easing.out}, color ${duration.menuClose}ms ${easing.out}; }
+.kbTile__go svg { width: 14px; height: 14px; }
+button.kbTile:hover .kbTile__go { background: var(--tile); color: #fff; }
+
+@media (prefers-reduced-motion: reduce) {
+  .post, .richRow__icon, .kbTile, .kbTile__icon { transition: none; }
+}
+
 /* ------------------------------------------------------------ email card */
 
 .emailCard {
+  position: relative;
   align-self: stretch;
-  padding: 12px;
-  border-radius: 16px;
-  background: var(--hw-surface);
-  border: 1px solid var(--hw-accent-line);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--hw-accent) 8%, transparent);
+  padding: 14px;
+  border-radius: 18px;
+  /* A faint wash of the accent from the top corner, over the surface. */
+  background:
+    radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--hw-accent) 10%, transparent), transparent 62%),
+    var(--hw-surface);
+  border: 1px solid color-mix(in srgb, var(--hw-accent) 34%, var(--hw-hairline));
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--hw-accent) 9%, transparent),
+    0 14px 30px -18px color-mix(in srgb, var(--hw-accent) 60%, transparent),
+    0 1px 2px rgba(0, 0, 0, .06);
   animation: hw-bubble ${duration.message}ms ${easing.spring} both;
 }
 .emailCard[data-state='done'] {
@@ -1126,11 +1409,14 @@ ${markdownBlockStyles('.bubble')}
   border-color: transparent;
   box-shadow: none;
 }
-.emailCard__title { margin: 0; font-weight: 700; font-size: 13px; }
-.emailCard__reason { margin: 8px 0; color: var(--hw-ink2); font-size: 12px; line-height: 1.45; }
+.emailCard__title { margin: 0 0 10px; font-weight: 700; font-size: 13.5px; letter-spacing: -.005em; }
+.emailCard__reason { margin: -4px 0 10px; color: var(--hw-ink2); font-size: 12px; line-height: 1.45; }
+.emailCard__reason[hidden] { display: none; }
 .emailCard .field { margin-bottom: 8px; }
+.fieldRow { display: flex; gap: 6px; }
+.fieldRow .field { flex: 1; min-width: 0; }
 .emailCard .field__input { height: 36px; padding: 0 10px; border-radius: 10px; font-size: 12.5px; }
-.emailCard .consent { margin: 8px 0 0; }
+.emailCard .consent { margin: 9px 2px 0; font-size: 11.5px; line-height: 1.45; }
 .emailCard__address { display: flex; gap: 6px; align-items: flex-start; }
 .emailCard__address .field { flex: 1; min-width: 0; margin: 0; }
 .emailCard__actions { display: flex; gap: 8px; align-items: center; }
@@ -1232,6 +1518,36 @@ ${markdownBlockStyles('.bubble')}
 .homeCard__body { font-size: 13.5px; color: var(--hw-ink2); }
 .homeCard__body p { margin: 0 0 6px; }
 .homeCard__cta { align-self: flex-start; text-decoration: none; }
+.homeSample { display: grid; gap: 2px; padding: 14px; border-radius: 16px; border: 1.5px dashed var(--hw-hairline); color: var(--hw-muted); }
+.homeSample__name { font-weight: 700; font-size: 13.5px; color: var(--hw-ink2); }
+.homeSample__hint { font-size: 12.5px; }
+.homeEmbed { display: block; width: 100%; border: 0; border-radius: 16px; background: var(--hw-surface, #fff); box-shadow: 0 1px 2px rgba(20, 16, 40, 0.06), 0 6px 18px -10px rgba(20, 16, 40, 0.18); }
+.homeVideo { padding: 8px; gap: 8px; }
+.homeVideo .hw-video { margin: 0; }
+.homeVideo .hw-video__play { text-decoration: none; }
+.homeVideo__file { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; background: #000; }
+.homeVideo__caption { margin: 0 6px 4px; font-size: 13px; color: var(--hw-ink2); }
+.homeEvent { gap: 10px; }
+.homeEvent__head { display: flex; gap: 12px; align-items: center; }
+.homeEvent__date {
+  flex: none;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  width: 48px; height: 52px;
+  border-radius: 12px;
+  background: var(--hw-accent);
+  color: #fff;
+  line-height: 1.05;
+  box-shadow: 0 6px 14px -8px var(--hw-accent);
+}
+.homeEvent__month { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; opacity: .85; }
+.homeEvent__day { font-size: 19px; font-weight: 750; letter-spacing: -.02em; }
+.homeEvent__text { display: grid; gap: 1px; min-width: 0; }
+.homeEvent__kicker { font-size: 11px; font-weight: 700; color: var(--hw-accent); }
+.homeEvent__when { font-size: 12px; color: var(--hw-muted); }
+.homeEvent__body { margin: 0; }
+.homeEvent__cta { text-decoration: none; padding: 10px 14px; }
 
 /* ----------------------------------------------------------------- status */
 

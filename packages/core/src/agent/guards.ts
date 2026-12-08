@@ -137,7 +137,8 @@ export type BlockReason =
   | 'disposable_email'
   | 'message_too_long'
   | 'repeated_message'
-  | 'honeypot';
+  | 'honeypot'
+  | 'blocked_visitor';
 
 export interface AbuseCheck {
   allowed: boolean;
@@ -191,7 +192,7 @@ export function checkAbuse(context: AbuseContext): AbuseCheck {
     return {
       allowed: false,
       reason: 'message_too_long',
-      message: `That message is too long. Keep it under ${context.maxMessageLength} characters.`,
+      message: `That message is too long. Keep it under ${context.maxMessageLength.toLocaleString('en-US')} characters.`,
     };
   }
 

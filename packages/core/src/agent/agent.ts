@@ -32,12 +32,14 @@
  */
 
 import { sql } from 'drizzle-orm';
+import type { PastAnswer, PastAnswerContext } from '../api/support-extension.js';
 import type { Db } from '../db/client.js';
 import type { Citation, MessageSource, ToolCall } from '../db/schema.js';
 import { contacts, conversations, messages } from '../db/schema.js';
 import { HelpWellError } from '../errors.js';
 import { idPrefix, newId } from '../ids.js';
 import { hashIp } from '../ip-hash.js';
+import { VISIT_GAP_MS, visitorPages } from '../repos/page-views.js';
 import {
   type RetrievalSignals,
   recordSearch,
@@ -60,6 +62,8 @@ import {
   type CitablePassage,
   inferCitation,
   parseAnswer,
+  stripPastMarkers,
+  stripRulesMarkers,
 } from './grounding.js';
 import {
   type AbuseCheck,
@@ -72,7 +76,9 @@ import {
 import type { ChatResponse, ModelMessage, ModelPort, Usage } from './model.js';
 import type { AgentModels } from './model-factory.js';
 import { loadPassages } from './passages.js';
-import { buildSystemPrompt, parsePageUrl } from './prompt.js';
+import { detectProbe, isVisitorBlocked, PROBE_REASON, probeReply, recordProbe } from './probes.js';
+import { buildSystemPromptParts, parsePageUrl } from './prompt.js';
+import { ACCOUNT_CHANGE_REPLY, findAccountPromise, removeUnknownContacts } from './safety.js';
 import { isSmallTalk } from './small-talk.js';
 import {
   MAX_TOOL_RESULT_CHARS,
@@ -95,8 +101,19 @@ export interface AgentDeps {
   instructions?: string;
   /** playbook.md from the repo, if present. */
   playbook?: string;
+  /**
+   * How the team answered similar questions before (a support extension's
+   * `pastAnswers`). Shown beside the passages, never cited. Must not throw:
+   * the extension wrapper turns every failure into an empty list.
+   */
+  pastAnswers?: (query: string, context: PastAnswerContext) => Promise<PastAnswer[]>;
   /** An open incident from the status page (WG-11). */
   incident?: { title: string; detail?: string } | null;
+  /**
+   * What this conversation started from (a proactive message the visitor replied to). It is
+   * per conversation, so the prompt puts it after the cached part (prompt.ts).
+   */
+  situation?: string;
   now?: () => Date;
   /** How the webhooks a reply raises are sent: the install's fetch. Left out, the built-in guard. */
   webhooks?: WebhookOptions;
@@ -169,6 +186,9 @@ const MAX_TOOL_ROUNDS = 3;
 /** How many prior messages the model sees. The newest ones. */
 const HISTORY_LIMIT = 20;
 const NO_USAGE: Usage = { tokensIn: 0, tokensOut: 0, costUsd: 0 };
+/** New anonymous chats one address may start in ten minutes. */
+const NEW_CHATS_PER_IP = 6;
+const NEW_CHAT_WINDOW_MS = 600_000;
 
 type ConversationStatus = 'resolved' | 'unresolved';
 
@@ -202,10 +222,54 @@ export class Agent {
     const identified = Boolean(contact?.identified);
     const contactId = input.contactId ?? null;
 
-    await this.#guard(input, question, identified, contact?.email ?? null);
+    // The address only ever as this install's keyed hash (ip-hash.ts).
+    const ipHash = input.ip ? await hashIp(db, input.ip) : null;
+    await this.#guard(input, question, identified, contact?.email ?? null, ipHash, now);
 
     const pageUrl = parsePageUrl(input.pageUrl, settings.product.appUrl);
-    const conversationId = await this.#ensureConversation(input, pageUrl, now);
+    const conversationId = await this.#ensureConversation(input, pageUrl, now, ipHash);
+
+    // An attempt to get the agent's instructions or secrets gets one plain line and no model
+    // call, and counts towards a block (probes.ts).
+    const probe = detectProbe(question);
+    if (probe) {
+      await this.#persistCustomerMessage(conversationId, question, now);
+      await recordProbe(db, { kind: probe, contactId, ipHash, now });
+      const text = probeReply(settings.product.name);
+      const confidence: Confidence = { score: 1, reason: PROBE_REASON };
+      const messageId = await this.#persistAgentMessage({
+        conversationId,
+        text,
+        citations: [],
+        toolCalls: [],
+        usage: { ...NO_USAGE },
+        model: 'refused',
+        now,
+        latencyMs: Date.now() - startedAt,
+        confidence,
+        certainty: null,
+        sources: [],
+      });
+      await this.#finishConversation({
+        conversationId,
+        status: 'resolved',
+        usage: { ...NO_USAGE },
+        citations: [],
+        now,
+      });
+      return {
+        conversationId,
+        messageId,
+        text,
+        citations: [],
+        unresolved: false,
+        degraded: false,
+        confidence: confidence.score,
+        confidenceReason: confidence.reason,
+        certainty: null,
+        usage: { ...NO_USAGE },
+      };
+    }
 
     // History first, then the question: otherwise the question is both the
     // newest row of the transcript and the message appended after it.
@@ -252,9 +316,16 @@ export class Agent {
     // What the model reads of each article: the sections the question is
     // about, whole, within a token budget (passages.ts), rather than the
     // snippet, which is thirty words cut wherever the count ran out.
-    const read = await loadPassages(db, question, passages);
+    // Asked alongside, not after: both are reads, and the visitor waits for both.
+    // Small talk is answered without the team's past answers, and costs nothing for them.
+    const [read, pastAnswers] = await Promise.all([
+      loadPassages(db, question, passages),
+      this.deps.pastAnswers && !smallTalk
+        ? this.deps.pastAnswers(question, { conversationId, contactId }).catch(() => [])
+        : Promise.resolve([] as PastAnswer[]),
+    ]);
 
-    const system = buildSystemPrompt({
+    const system = buildSystemPromptParts({
       agent: settings.agent,
       productName: settings.product.name,
       appUrl: settings.product.appUrl,
@@ -269,15 +340,24 @@ export class Agent {
           }
         : null,
       pageUrl,
+      earlierPages: contactId ? await this.#earlierPages(contactId, now) : [],
       passages: read,
+      pastAnswers,
       followUp,
       smallTalk,
       incident: this.deps.incident,
+      situation: this.deps.situation,
       now,
     });
 
     const conversation: ModelMessage[] = [
-      { role: 'system', content: system },
+      // The part that is the same on every answer goes first and is marked, so the provider can
+      // cache it (prompt.ts, model.ts).
+      {
+        role: 'system',
+        content: `${system.stable}\n\n${system.turn}`,
+        cachePrefix: system.stable.length,
+      },
       ...history,
       { role: 'user', content: question },
     ];
@@ -409,15 +489,53 @@ export class Agent {
       withoutNul(response.text),
       new Set(citable.map((passage) => passage.ref)),
     );
+    // The team's past answers it used, by their [P1] markers, which the
+    // customer never sees.
+    const fromPastMarkers = stripPastMarkers(parsed.text, pastAnswers.length);
+    // Whether it answered from the house rules, by its [H] markers.
+    const fromRules = stripRulesMarkers(fromPastMarkers.text);
+    const fromPast = { ...fromPastMarkers, text: fromRules.text };
     // A model that answers with nothing has not answered: the customer gets
     // the closest article, exactly as when the model is down.
-    if (!parsed.text) degraded = true;
-    const text = degraded ? fallbackText(passages) : parsed.text;
+    if (!fromPast.text) degraded = true;
+    // Checked in code, whatever the model was told or talked into (safety.ts):
+    // an answer that promises a refund or any other account change is
+    // replaced and left for the team, and contact details nobody gave the
+    // agent are taken out.
+    const promise = degraded ? null : findAccountPromise(fromPast.text);
+    if (promise && !unresolvedFrom) {
+      unresolvedFrom = {
+        question,
+        reason: 'It asked for an account change the agent cannot make.',
+      };
+    }
+    const text = degraded
+      ? fallbackText(passages)
+      : promise
+        ? ACCOUNT_CHANGE_REPLY
+        : removeUnknownContacts(
+            fromPast.text,
+            [
+              contact?.email,
+              contact?.name,
+              contact ? JSON.stringify(contact.attributes ?? {}) : '',
+              this.deps.instructions,
+              this.deps.playbook,
+              ...citable.map((passage) => passage.text),
+            ]
+              .filter(Boolean)
+              .join('\n'),
+          ).text;
     const certainty = degraded ? null : parsed.certainty;
+    const usedPast = degraded || promise ? [] : fromPast.used;
+    const usedRules =
+      !degraded && !promise && fromRules.used && Boolean(this.deps.playbook?.trim());
 
     const { citations, grounding } = degraded
       ? { citations: passages.slice(0, 1).map(toCitation), grounding: 'none' as const }
-      : groundedCitations(parsed.cited, citable, attached, text, certainty?.level ?? null);
+      : promise
+        ? { citations: [], grounding: 'none' as const }
+        : groundedCitations(parsed.cited, citable, attached, text, certainty?.level ?? null);
 
     // A follow-up search found nothing solid for ("thanks!", "and on mobile?"),
     // or small talk at any point ("hi"), is judged on what the model said
@@ -426,6 +544,9 @@ export class Agent {
     // support email for saying hello.
     const conversational =
       citations.length === 0 &&
+      usedPast.length === 0 &&
+      !usedRules &&
+      !promise &&
       (smallTalk || (followUp && !solidMatch(retrieval.signals, retrieval.passages)));
 
     const confidence: Confidence = scoreConfidence({
@@ -438,6 +559,12 @@ export class Agent {
       degraded: degraded ? 'model_down' : null,
       conversational,
       smallTalk,
+      pastAnswer: usedPast.length
+        ? {
+            strength: Math.max(...usedPast.map((ref) => pastAnswers[ref - 1]?.strength ?? 0.5)),
+          }
+        : null,
+      houseRules: usedRules,
     });
 
     const unresolved =
@@ -481,7 +608,23 @@ export class Agent {
       latencyMs: Date.now() - startedAt,
       confidence,
       certainty,
-      sources: sourcesFor(citable, found, citations, grounding === 'inferred'),
+      sources: [
+        ...sourcesFor(citable, found, citations, grounding === 'inferred'),
+        // The team's past answers it was shown, and whether it used each, so the review can
+        // say which earlier conversations shaped it.
+        ...pastAnswers.map(
+          (past, index): MessageSource => ({
+            ref: 0,
+            slug: '',
+            title: past.question,
+            matchedBy: [],
+            similarity: past.strength ?? null,
+            cited: usedPast.includes(index + 1),
+            kind: 'past',
+            ...(past.id ? { pastId: past.id } : {}),
+          }),
+        ),
+      ],
     });
 
     await recordSpend(db, { kind: 'chat', model: response.model, usage }, now);
@@ -551,6 +694,8 @@ export class Agent {
     question: string,
     identified: boolean,
     email: string | null,
+    ipHash: string | null,
+    now: Date,
   ): Promise<void> {
     const { db, settings } = this.deps;
 
@@ -580,14 +725,50 @@ export class Agent {
       await recordBlocked(db, { reason: abuse.reason!, ip: input.ip, detail: abuse.reason });
       throw new HelpWellError('blocked', `Blocked: ${abuse.reason}`, {
         publicMessage: abuse.message ?? 'That did not go through.',
+        // The widget keeps a too-long message in the chat box to shorten, rather than lose it.
+        ...(abuse.reason === 'message_too_long'
+          ? {
+              details: {
+                reason: 'message_too_long',
+                maxLength: settings.agent.spend.maxMessageLength,
+              },
+            }
+          : {}),
       });
+    }
+
+    // A visitor blocked for probing, or by the team, by contact or by IP (probes.ts).
+    if (await isVisitorBlocked(db, { contactId: input.contactId, ipHash }, now)) {
+      await recordBlocked(db, {
+        reason: 'blocked_visitor',
+        ip: input.ip,
+        detail: 'blocked_visitor',
+      });
+      throw new HelpWellError('blocked', 'Blocked: blocked_visitor', {
+        publicMessage: 'That did not go through.',
+      });
+    }
+
+    // A burst of new anonymous chats from one address is a script, not a person.
+    if (!input.conversationId && !identified && ipHash) {
+      const burst = await rateLimit(
+        db,
+        `new-chat:ip:${ipHash}`,
+        NEW_CHATS_PER_IP,
+        NEW_CHAT_WINDOW_MS,
+        now,
+      );
+      if (!burst.allowed) {
+        throw new HelpWellError('rate_limited', 'Too many new chats from one address', {
+          publicMessage: 'You have started a lot of chats. Try again a little later.',
+          details: { resetAt: burst.resetAt.toISOString() },
+        });
+      }
     }
 
     // An address goes into the counter's name only as this install's keyed hash.
     const visitorKey =
-      input.visitorKey ??
-      input.contactId ??
-      (input.ip ? `ip:${await hashIp(db, input.ip)}` : 'anonymous');
+      input.visitorKey ?? input.contactId ?? (ipHash ? `ip:${ipHash}` : 'anonymous');
     const perHour = await rateLimit(
       db,
       `chat:${visitorKey}`,
@@ -628,17 +809,49 @@ export class Agent {
     return row ?? null;
   }
 
-  async #ensureConversation(input: ReplyInput, pageUrl: string | null, now: Date): Promise<string> {
-    if (input.conversationId) return input.conversationId;
+  async #ensureConversation(
+    input: ReplyInput,
+    pageUrl: string | null,
+    now: Date,
+    ipHash: string | null,
+  ): Promise<string> {
+    if (input.conversationId) {
+      // The latest address, so the team can block it from the conversation (probes.ts).
+      if (ipHash)
+        await this.deps.db
+          .update(conversations)
+          .set({ ipHash })
+          .where(sql`id = ${input.conversationId}`);
+      return input.conversationId;
+    }
     const id = newId(idPrefix.conversation, now.getTime());
     await this.deps.db.insert(conversations).values({
       id,
       contactId: input.contactId ?? null,
       pageUrl,
+      ipHash,
       startedAt: now,
       lastMessageAt: now,
     });
     return id;
+  }
+
+  /**
+   * The pages they opened in this visit before the one they are on, so an answer can follow
+   * what they were just doing. Never fails an answer.
+   */
+  async #earlierPages(
+    contactId: string,
+    now: Date,
+  ): Promise<{ url: string; title: string | null }[]> {
+    try {
+      const { visits } = await visitorPages(this.deps.db, contactId, { limit: 10, now });
+      const visit = visits[0];
+      if (!visit || now.getTime() - visit.endedAt.getTime() > VISIT_GAP_MS) return [];
+      return visit.pages.slice(0, -1).map((page) => ({ url: page.url, title: page.title }));
+    } catch {
+      return [];
+    }
   }
 
   /** Whether everything the visitor has said in this conversation is small talk. */

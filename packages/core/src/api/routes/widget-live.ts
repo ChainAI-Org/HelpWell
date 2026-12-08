@@ -9,21 +9,33 @@
  * size and the real type read from its bytes, before the extension sees it.
  */
 
+import { isDangerousFileName, recordProbe } from '../../agent/probes.js';
 import { HelpWellError } from '../../errors.js';
+import { hashIp } from '../../ip-hash.js';
 import type { RequestContext } from '../context.js';
 import { json, noContent, type Router, readJson } from '../router.js';
 import type { SupportAttachment, SupportPresence } from '../support-extension.js';
 import { enforce, ownConversation, typeAllowed, uploadPolicy } from './widget-shared.js';
 
+/** The longest typing preview passed on; the rest of a long draft arrives when it is sent. */
+export const MAX_DRAFT = 2000;
+
 export function widgetLiveRoutes(router: Router<RequestContext>): Router<RequestContext> {
-  /** The visitor started or stopped typing. The widget throttles this to one call per 3 seconds. */
+  /**
+   * The visitor started or stopped typing. The widget throttles this to one call per 3 seconds,
+   * or up to four a second with the unsent `draft` when the extension asked for a typing preview.
+   */
   router.post('/conversations/:id/typing', async ({ params, context }) => {
     const support = context.config.support;
     if (!support?.typing) throw new HelpWellError('not_found', 'Typing is not enabled');
-    const body = await readJson<{ typing?: unknown }>(context.request);
+    const body = await readJson<{ typing?: unknown; draft?: unknown }>(context.request);
     const contactId = await ownConversation(context, params.id!);
-    await enforce(context, `typing:${context.visitorKey()}`, 40, 60);
-    await support.typing(params.id!, contactId, body.typing === true);
+    const draft = typeof body.draft === 'string' ? body.draft.slice(0, MAX_DRAFT) : undefined;
+    if (draft === undefined) await enforce(context, `typing:${context.visitorKey()}`, 40, 60);
+    else await enforce(context, `typing-draft:${context.visitorKey()}`, 400, 60);
+    const typing = body.typing === true;
+    if (draft === undefined) await support.typing(params.id!, contactId, typing);
+    else await support.typing(params.id!, contactId, typing, typing ? draft : '');
     return noContent();
   });
 
@@ -75,6 +87,23 @@ export function widgetLiveRoutes(router: Router<RequestContext>): Router<Request
       });
     }
 
+    // A program or script, whatever its bytes: refused, and counted towards a block
+    // (agent/probes.ts). Nothing uploaded is ever run, opened or shown to the agent.
+    const rawName = request.headers.get('x-helpwell-filename');
+    if (isDangerousFileName(cleanFileName(rawName, 'application/octet-stream'))) {
+      const ip = context.clientIp();
+      await recordProbe(context.db, {
+        kind: 'upload',
+        contactId,
+        ipHash: ip ? await hashIp(context.db, ip) : null,
+        now: new Date(),
+      });
+      throw new HelpWellError('bad_request', 'Refused upload of a program or script', {
+        publicMessage: 'That type of file cannot be attached here.',
+        details: { types: policy.types },
+      });
+    }
+
     const claimed = (request.headers.get('x-helpwell-type') ?? '').toLowerCase().trim();
     const type = sniffType(bytes, claimed);
     if (!type || !typeAllowed(type, policy)) {
@@ -105,6 +134,11 @@ export function cleanPresence(presence: SupportPresence | null | undefined): Sup
       : {}),
     ...(notice && typeof notice.text === 'string' && notice.text.trim()
       ? { notice: { text: notice.text.trim().slice(0, 300), askEmail: notice.askEmail === true } }
+      : {}),
+    ...(presence?.typingPreview === true ? { typingPreview: true } : {}),
+    // A sound's name only; the widget plays only the sounds it knows.
+    ...(typeof presence?.replySound === 'string' && /^[a-z]{1,20}$/.test(presence.replySound)
+      ? { replySound: presence.replySound }
       : {}),
   };
 }
@@ -228,7 +262,15 @@ export function cleanFileName(raw: string | null, type: string): string {
     .trim()
     .replace(/^\.+/, '')
     .slice(0, 120);
-  return name || `attachment.${EXTENSIONS[type] ?? 'bin'}`;
+  if (!name) return `attachment.${EXTENSIONS[type] ?? 'bin'}`;
+  // Text keeps a text extension, so a file named "env" or "notes.cfg" opens as text, never as
+  // whatever its name suggests.
+  const extension = EXTENSIONS[type];
+  if (type.startsWith('text/') || type === 'application/json') {
+    const own = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
+    if (!['txt', 'csv', 'json', 'md', 'log'].includes(own)) return `${name}.${extension ?? 'txt'}`;
+  }
+  return name;
 }
 
 /** What the widget gets back: the extension's record, with a URL it can load. */

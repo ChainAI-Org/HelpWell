@@ -251,7 +251,7 @@ describe('GET /config', () => {
       agent: { name: string; avatarUrl: string | null };
       changelog: { groupBy: string };
     };
-    expect(config.agent).toEqual({ name: 'Fern', avatarUrl: null });
+    expect(config.agent).toEqual({ name: 'Fern', avatarUrl: null, maxMessageLength: 10_000 });
     expect(config.changelog.groupBy).toBe('version');
   });
 });

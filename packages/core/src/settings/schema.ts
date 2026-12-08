@@ -14,6 +14,7 @@
 
 import { z } from 'zod';
 import { engagementSchema as engagement, engageSettings } from '../engage/schema.js';
+import { HELP_CENTER_THEMES } from './help-center-themes.js';
 
 const urlPattern = z.string().min(1);
 
@@ -36,7 +37,7 @@ function listOf<T extends z.ZodTypeAny>(item: T) {
 }
 
 /** A CSS hex colour. It is interpolated into stylesheets, so nothing else will do. */
-const hexColour = z.string().regex(/^#[0-9a-fA-F]{3,8}$/, 'Must be a hex colour such as #7A3BEB');
+const hexColour = z.string().regex(/^#[0-9a-fA-F]{3,8}$/, 'Must be a hex color such as #7A3BEB');
 
 /**
  * A font family name. It lands inside a <style> block on the help centre and
@@ -68,6 +69,11 @@ export const helpCenterTheme = z.object({
   /** ground colour, or 'dark' to use the charcoal set */
   background: z.string().default('#F3F1F9'),
   accent: hexColour.default('#7A3BEB'),
+  /**
+   * How much of the accent a theme (`helpCenter.design`) carries: its own neutrals, grounds and
+   * surfaces tinted with it, or tinted with the header and the page opening in it too.
+   */
+  tone: z.enum(['neutral', 'tinted', 'bold']).default('neutral'),
   hero: z.enum(['glow', 'flat', 'brand']).default('glow'),
   /** collection cards carry the tinted under card with count + last updated */
   underCards: z.boolean().default(true),
@@ -81,10 +87,70 @@ export const helpCenterTheme = z.object({
   faviconUrl: z.string().nullable().default(null),
 });
 
+/**
+ * How the help center is laid out: the arrangement of its home, collection
+ * and article pages. `classic` is the original look and the default, so a
+ * help center only changes when someone picks another.
+ */
+export const HELP_CENTER_LAYOUTS = [
+  {
+    id: 'classic',
+    name: 'Classic',
+    summary: 'A search hero, collection cards and the most read articles.',
+  },
+  {
+    id: 'hub',
+    name: 'Help center hub',
+    summary: 'A bold brand hero with a big search, topic cards and popular articles.',
+  },
+  {
+    id: 'docs',
+    name: 'Docs with sidebar',
+    summary: 'Every article in a sidebar, with "On this page" beside the article.',
+  },
+  {
+    id: 'guide',
+    name: 'Step-by-step guide',
+    summary: 'Collections as numbered chapters, with progress and next steps on every article.',
+  },
+  {
+    id: 'api',
+    name: 'Developer and API',
+    summary: 'Sidebar navigation, a dark developer intro and code samples in their own column.',
+  },
+  {
+    id: 'troubleshooting',
+    name: 'Troubleshooting first',
+    summary: 'Opens on common problems, with a way to reach a person under every answer.',
+  },
+  {
+    id: 'changelog',
+    name: 'Changelog forward',
+    summary: 'The latest updates lead the home page, on a dated timeline.',
+  },
+] as const;
+
+export type HelpCenterLayout = (typeof HELP_CENTER_LAYOUTS)[number]['id'];
+
+const layoutIds = HELP_CENTER_LAYOUTS.map((layout) => layout.id) as [
+  HelpCenterLayout,
+  ...HelpCenterLayout[],
+];
+
+const themeIds = HELP_CENTER_THEMES.map((theme) => theme.id) as [string, ...string[]];
+
 export const helpCenterSettings = z.object({
   /** help.yourapp.com, or empty to serve from the subpath */
   domain: z.string().default(''),
   subpath: z.string().default('/help'),
+  /** The arrangement of the pages (HELP_CENTER_LAYOUTS). */
+  layout: z.enum(layoutIds).default('classic'),
+  /**
+   * The theme drawn over the layout (HELP_CENTER_THEMES), or null for the
+   * layout's own look, the default. A theme no longer offered reads as none,
+   * so an older file never fails to load.
+   */
+  design: z.enum(themeIds).nullable().catch(null).default(null),
   theme: helpCenterTheme.default({}),
   search: z.boolean().default(true),
   askAgent: z.boolean().default(true),
@@ -130,7 +196,8 @@ export const spendCaps = z.object({
   warnAtPct: z.number().min(1).max(100).default(80),
   messagesPerConversation: z.number().int().positive().default(40),
   messagesPerVisitorPerHour: z.number().int().positive().default(20),
-  maxMessageLength: z.number().int().positive().default(2000),
+  // Generous: a visitor explaining a problem in detail should never be turned away.
+  maxMessageLength: z.number().int().positive().default(10_000),
 });
 
 /** AG-21. The honeypot and origin checks are always on and not listed here. */
@@ -172,7 +239,18 @@ export const widgetAppearance = z.object({
   accent: hexColour.default('#7A3BEB'),
   bubbleStyle: z.enum(['rounded', 'soft', 'square']).default('rounded'),
   pattern: z
-    .enum(['none', 'dots', 'grid', 'waves', 'diagonal', 'noise', 'confetti', 'image'])
+    .enum([
+      'none',
+      'dots',
+      'grid',
+      'waves',
+      'diagonal',
+      'noise',
+      'confetti',
+      'contours',
+      'zigzag',
+      'image',
+    ])
     .default('dots'),
   patternImageUrl: z.string().nullable().default(null),
   font: fontName.default('Plus Jakarta Sans'),
@@ -180,14 +258,28 @@ export const widgetAppearance = z.object({
   launcherIconUrl: z.string().nullable().default(null),
 });
 
+/** The line under the email boxes until one is written. */
+export const DEFAULT_CONSENT_LINE = "We'll use this to respond if we don't catch you here.";
+const OLD_CONSENT_LINE = 'We use it for this conversation and nothing else.';
+
 export const preChatSettings = z.object({
   /** identified visitors are never asked, whatever this says */
   when: z.enum(['never', 'unknown_only']).default('unknown_only'),
   /** ask before the chat starts, or after the first message */
   timing: z.enum(['before', 'after']).default('before'),
-  fields: z.array(z.enum(['email', 'name'])).default(['email', 'name']),
+  /**
+   * What the form and the email card ask for. `name` is one box; `first_name`
+   * and `last_name` are two boxes side by side, saved together as the name.
+   */
+  fields: z.array(z.enum(['email', 'name', 'first_name', 'last_name'])).default(['email', 'name']),
   requireEmail: z.boolean().default(true),
-  consentLine: z.string().default('We use it for this conversation and nothing else.'),
+  /** Turn away free mailbox providers and throwaway addresses (work-email.ts). */
+  requireWorkEmail: z.boolean().default(false),
+  consentLine: z.preprocess(
+    // The old default line, never edited, reads as the new one.
+    (value) => (value === OLD_CONSENT_LINE ? DEFAULT_CONSENT_LINE : value),
+    z.string().default(DEFAULT_CONSENT_LINE),
+  ),
 });
 
 export const widgetTabs = z.object({
@@ -206,36 +298,55 @@ export const homeLink = z.object({
 });
 
 /**
+ * Which pages a Home block shows on, by the same globs as the widget's own
+ * display rules: `*` within a path segment, `**` across them, and exclude
+ * wins. Empty include means every page, so a block without rules shows
+ * everywhere, as blocks always have. This is how a pricing page gets its own
+ * offer on Home while the docs get the latest articles.
+ */
+export const homeBlockPages = z.object({
+  include: listOf(urlPattern).default([]),
+  exclude: listOf(urlPattern).default([]),
+});
+
+/** Every block takes optional page rules on top of its own fields. */
+function block<T extends z.ZodRawShape>(shape: T) {
+  return z.object({ ...shape, pages: homeBlockPages.optional() });
+}
+
+/**
  * One block on the widget's Home tab, drawn in the order listed. `form` is
  * rendered by whatever registered a renderer for it; a type the widget does
  * not know is skipped there, and dropped here, so a config written for a
  * newer version still loads.
  */
 export const homeBlock = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('search') }),
+  block({ type: z.literal('search') }),
   /** "Your conversation": only drawn while one is open. */
-  z.object({ type: z.literal('conversation') }),
-  z.object({ type: z.literal('newConversation') }),
-  z.object({
+  block({ type: z.literal('conversation') }),
+  block({ type: z.literal('newConversation') }),
+  block({
     type: z.literal('articles'),
     title: z.string().default('Popular articles'),
     /** A collection id, or empty to use `slugs`. */
     collection: z.string().default(''),
     slugs: listOf(z.string()).default([]),
     limit: z.number().int().min(1).max(10).default(5),
+    /** `order` keeps the help center's own order; `latest` puts the most recently updated first. */
+    sort: z.enum(['order', 'latest']).default('order'),
   }),
-  z.object({
+  block({
     type: z.literal('updates'),
     title: z.string().default("What's new"),
     count: z.number().int().min(1).max(10).default(3),
   }),
-  z.object({ type: z.literal('status') }),
-  z.object({
+  block({ type: z.literal('status') }),
+  block({
     type: z.literal('links'),
     title: z.string().default(''),
     items: z.array(homeLink).max(12).default([]),
   }),
-  z.object({
+  block({
     type: z.literal('card'),
     title: z.string().default(''),
     /** Markdown. */
@@ -244,7 +355,66 @@ export const homeBlock = z.discriminatedUnion('type', [
     image: z.string().default(''),
     cta: z.object({ label: z.string().default(''), url: z.string().default('') }).default({}),
   }),
-  z.object({ type: z.literal('form'), formId: z.string().default('') }),
+  /**
+   * A demo or walkthrough video: a YouTube, Vimeo, Loom or Wistia link, or a
+   * video file: a card that plays in the panel after a click.
+   */
+  block({
+    type: z.literal('video'),
+    title: z.string().default(''),
+    url: z.string().default(''),
+    caption: z.string().default(''),
+  }),
+  /**
+   * A webinar or live event: when it starts, what it is, and the link to sign
+   * up. `startsAt` is an ISO 8601 time; the widget shows it in the visitor's
+   * own time zone, and stops showing the block two hours after it starts.
+   */
+  block({
+    type: z.literal('event'),
+    title: z.string().default(''),
+    startsAt: z.string().default(''),
+    body: z.string().default(''),
+    image: z.string().default(''),
+    cta: z
+      .object({ label: z.string().default('Save my seat'), url: z.string().default('') })
+      .default({}),
+  }),
+  /**
+   * The newest posts from the product's own blog, read from its RSS or Atom
+   * feed at `url`: the title in bold and an excerpt, each opening the post.
+   */
+  block({
+    type: z.literal('blog'),
+    title: z.string().default('From the blog'),
+    url: z.string().default(''),
+    count: z.number().int().min(1).max(10).default(3),
+  }),
+  block({ type: z.literal('form'), formId: z.string().default('') }),
+  /**
+   * A block of your own, from any https page: a booking calendar, a survey,
+   * a page you built. It shows in a sandboxed frame `height` pixels tall.
+   */
+  block({
+    type: z.literal('embed'),
+    title: z.string().default(''),
+    url: z.string().default(''),
+    height: z.number().int().min(80).max(800).default(240),
+  }),
+  /**
+   * A block your site's own code draws: the widget calls the renderer
+   * registered with `registerHomeBlock(name, …)`, and skips the block while
+   * none is. `data` is handed to that renderer as it was saved.
+   */
+  block({
+    type: z.literal('custom'),
+    name: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
+      .or(z.literal(''))
+      .default(''),
+    data: z.string().max(2000).default(''),
+  }),
 ]);
 
 const HOME_BLOCK_TYPES = new Set([
@@ -256,7 +426,12 @@ const HOME_BLOCK_TYPES = new Set([
   'status',
   'links',
   'card',
+  'video',
+  'event',
+  'blog',
   'form',
+  'embed',
+  'custom',
 ]);
 
 /** What the Home tab showed before blocks existed, in the same order. */
@@ -268,31 +443,36 @@ export const DEFAULT_HOME_BLOCKS = [
   { type: 'status' },
 ] as const;
 
-export const widgetHome = z.object({
-  blocks: z
-    .preprocess(
-      (value) =>
-        Array.isArray(value)
-          ? value.filter(
-              (block) =>
-                block &&
-                typeof block === 'object' &&
-                HOME_BLOCK_TYPES.has(String((block as { type?: unknown }).type)),
-            )
-          : value,
-      z.array(homeBlock).max(20),
-    )
-    .default(DEFAULT_HOME_BLOCKS.map((block) => ({ ...block }))),
-});
+/** A block list as saved: types this version does not know are dropped, so newer configs load. */
+const homeBlockList = z.preprocess(
+  (value) =>
+    Array.isArray(value)
+      ? value.filter(
+          (block) =>
+            block &&
+            typeof block === 'object' &&
+            HOME_BLOCK_TYPES.has(String((block as { type?: unknown }).type)),
+        )
+      : value,
+  z.array(homeBlock).max(20),
+);
 
 /**
- * Media in messages and articles. YouTube, Vimeo, Loom and Wistia links show
- * as cards that open the player; with `inlineVideo` they play in the panel
- * instead, loading nothing from the provider until the visitor clicks. The
- * host page's CSP then has to allow the players in `frame-src`.
+ * A Home screen of its own for some pages: a checkout page with an offer, a
+ * product page with its demo. `match` uses the display rules' globs; the
+ * first version whose pages match the visitor's page replaces the default
+ * blocks there, and every other page keeps the default.
  */
-export const widgetMedia = z.object({
-  inlineVideo: z.boolean().default(false),
+export const homePageVersion = z.object({
+  id: z.string().min(1),
+  name: z.string().default(''),
+  match: listOf(urlPattern).default([]),
+  blocks: homeBlockList.default([]),
+});
+
+export const widgetHome = z.object({
+  blocks: homeBlockList.default(DEFAULT_HOME_BLOCKS.map((block) => ({ ...block }))),
+  pages: z.array(homePageVersion).max(20).default([]),
 });
 
 export const statusLevel = z.enum([
@@ -316,9 +496,9 @@ export const widgetStatus = z.object({
 
 /**
  * The words at the top of the Home screen. Both are optional: empty means
- * unset, and the widget says what it always has: "Hi there" (or "Hi Ada" for a
- * visitor the host app identified by first name) over "How can we help with
- * {product}?". When set, `{{ product.name }}` is the product's name and
+ * unset, and the widget says "Hello from {product}" (or "Hello Ada" for a
+ * visitor the host app identified by first name) over "How can we help?".
+ * When set, `{{ product.name }}` is the product's name and
  * `{{ contact.first_name }}` is the visitor's first name, or "there" when the
  * host app has not said (`{{ contact.first_name | default: "friend" }}` picks
  * another word). The original `{product}` and `{first_name}` still work.
@@ -329,8 +509,16 @@ export const widgetGreeting = z.object({
 });
 
 export const widgetSettings = z.object({
-  /** `draggable` starts bottom right, and each visitor can move it anywhere; it stays where they put it. */
+  /**
+   * The corner the launcher starts in. `draggable` is the older way of saying
+   * bottom right and movable, kept so saved settings still read.
+   */
   position: z.enum(['bottom-right', 'bottom-left', 'draggable']).default('bottom-right'),
+  /**
+   * Each visitor can drag the launcher anywhere on the page, and it stays where
+   * they left it on their next visit. On unless turned off.
+   */
+  movable: z.boolean().default(true),
   offset: z.object({ x: z.number().default(24), y: z.number().default(24) }).default({}),
   zIndex: z.number().int().default(2_147_483_000),
   /** The Home screen's own greeting; unset keeps the built-in words. */
@@ -342,7 +530,6 @@ export const widgetSettings = z.object({
   /** WG-11: pulled from a status page, or set by hand from the dashboard */
   statusUrl: z.string().default(''),
   home: widgetHome.default({}),
-  media: widgetMedia.default({}),
   status: widgetStatus.default({}),
 });
 
@@ -431,6 +618,7 @@ export type SpendCaps = z.infer<typeof spendCaps>;
 export type DisplayRules = z.infer<typeof displayRules>;
 export type PreChatSettings = z.infer<typeof preChatSettings>;
 export type HomeBlock = z.infer<typeof homeBlock>;
+export type HomePageVersion = z.infer<typeof homePageVersion>;
 export type StatusLevel = z.infer<typeof statusLevel>;
 export type WidgetStatusSettings = z.infer<typeof widgetStatus>;
 

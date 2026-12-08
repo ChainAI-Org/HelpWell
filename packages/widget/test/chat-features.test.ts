@@ -7,9 +7,18 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WidgetConfig } from '../src/api.js';
-import { FAST_POLL_MS, IDLE_POLL_MS, poller, typingSender } from '../src/live.js';
+import {
+  DRAFT_THROTTLE_MS,
+  draftSender,
+  FAST_POLL_MS,
+  IDLE_POLL_MS,
+  maskCardNumbers,
+  poller,
+  typingSender,
+} from '../src/live.js';
 import { humanCheck, type TurnstileApi } from '../src/turnstile.js';
 import { bodies, flush, type Mounted, mountWidget, unmount } from './helpers/mount.js';
+import { baseConfig } from './helpers/server.js';
 
 afterEach(() => {
   unmount();
@@ -105,6 +114,50 @@ describe('the inline email card', () => {
     // "Change" opens the form again, filled in.
     w.click('.emailCard__change');
     expect(w.$<HTMLInputElement>('.emailCard input[type="email"]')?.value).toBe('ada@example.com');
+  });
+
+  it('asks for first and last name side by side, and saves them as one name', async () => {
+    const config = baseConfig();
+    config.widget.preChat.fields = ['email', 'first_name', 'last_name'];
+    const w = await openChat({
+      config,
+      routes: {
+        'POST /chat': agentReply({ askForEmail: {} }),
+        'POST /conversations/cnv_1/contact': {
+          ok: true,
+          contact: { email: 'ada@acme.com', name: 'Ada Lovelace' },
+        },
+      },
+    });
+    await w.send('Can someone call me?');
+    expect(w.$$('.emailCard .fieldRow input').map((i) => i.getAttribute('aria-label'))).toEqual([
+      'First name',
+      'Last name',
+    ]);
+    w.$<HTMLInputElement>('.emailCard input[name="given-name"]')!.value = 'Ada';
+    w.$<HTMLInputElement>('.emailCard input[name="family-name"]')!.value = 'Lovelace';
+    w.$<HTMLInputElement>('.emailCard input[type="email"]')!.value = 'ada@acme.com';
+    w.$<HTMLFormElement>('.emailCard form')!.requestSubmit();
+    await flush(20);
+    expect(bodies(w.server, '/conversations/cnv_1/contact')).toEqual([
+      { email: 'ada@acme.com', name: 'Ada Lovelace', honeypot: '' },
+    ]);
+  });
+
+  it('turns away free and throwaway addresses before sending when a work email is required', async () => {
+    const config = baseConfig();
+    config.widget.preChat.requireWorkEmail = true;
+    const w = await openChat({ config, routes: { 'POST /chat': agentReply({ askForEmail: {} }) } });
+    await w.send('Can someone call me?');
+    for (const address of ['ada@gmail.com', 'ada@mailinator.com']) {
+      w.$<HTMLInputElement>('.emailCard input[type="email"]')!.value = address;
+      w.$<HTMLFormElement>('.emailCard form')!.requestSubmit();
+      await flush(5);
+      expect(w.text('.emailCard .field__error')).toBe(
+        'Please use your work email. Free and throwaway addresses are not accepted here.',
+      );
+    }
+    expect(bodies(w.server, '/conversations/cnv_1/contact')).toEqual([]);
   });
 
   it('shows why a blocked or disposable address was refused, in the card', async () => {
@@ -588,6 +641,24 @@ describe('a conversation a person is handling', () => {
     expect(bodies(w.server, '/conversations/cnv_1/typing')).toEqual([{ typing: true }]);
   });
 
+  it('sends the chat box text only when the team asked for a typing preview', async () => {
+    const w = await humanThread({ typing: null, typingPreview: true });
+    const input = w.$<HTMLTextAreaElement>('.composer textarea')!;
+    input.value = 'My card 4242 4242 4242 4242 fails';
+    input.dispatchEvent(new Event('input'));
+    await flush();
+    expect(bodies(w.server, '/conversations/cnv_1/typing')).toEqual([
+      { typing: true, draft: 'My card •••• 4242 fails' },
+    ]);
+    input.value = '';
+    input.dispatchEvent(new Event('input'));
+    await flush();
+    expect(bodies(w.server, '/conversations/cnv_1/typing').at(-1)).toEqual({
+      typing: false,
+      draft: '',
+    });
+  });
+
   it('does not poll presence for a conversation the agent is answering', async () => {
     const w = await mountWidget({
       config: live,
@@ -660,5 +731,188 @@ describe('polling', () => {
     await vi.advanceTimersByTimeAsync(3000);
     expect(sent).toEqual([true, true, false]);
     typing.stop();
+  });
+
+  it('sends a typing preview at most four times a second, always the latest, and an empty box at once', async () => {
+    vi.useFakeTimers();
+    const sent: string[] = [];
+    const preview = draftSender(async (value) => {
+      sent.push(value);
+    });
+    preview.update('H');
+    preview.update('He');
+    preview.update('Hel');
+    expect(sent).toEqual(['H']);
+    await vi.advanceTimersByTimeAsync(DRAFT_THROTTLE_MS);
+    expect(sent).toEqual(['H', 'Hel']);
+    preview.update('Hello');
+    preview.clear();
+    expect(sent).toEqual(['H', 'Hel', '']);
+    await vi.advanceTimersByTimeAsync(DRAFT_THROTTLE_MS * 2);
+    expect(sent).toEqual(['H', 'Hel', '']);
+    // Whitespace alone is an empty box, and an empty box is said only once.
+    preview.update('   ');
+    preview.clear();
+    expect(sent).toEqual(['H', 'Hel', '']);
+    preview.stop();
+  });
+
+  it('blanks out card numbers but leaves other numbers alone', () => {
+    expect(maskCardNumbers('card 4111-1111-1111-1111 ok')).toBe('card •••• 1111 ok');
+    expect(maskCardNumbers('5555555555554444')).toBe('•••• 4444');
+    // Not a card: fails the Luhn check, or too short.
+    expect(maskCardNumbers('order 1234567890123 and 555-0100')).toBe(
+      'order 1234567890123 and 555-0100',
+    );
+  });
+});
+
+/* ------------------------------------------------------------- reactions */
+
+describe('emoji reactions in a conversation with a person', () => {
+  const withReactions = {
+    support: { human: true, presence: true, reactions: true },
+  } as Partial<WidgetConfig>;
+  const humanReply = {
+    id: 'msg_3',
+    role: 'human',
+    authorName: 'Maya',
+    body: 'Calling you in five minutes.',
+    citations: [],
+    feedback: null,
+    createdAt: '2026-09-01T10:01:00.000Z',
+  };
+  const conversation = (reply: Record<string, unknown> = {}) => {
+    const base = thread({ mode: 'human' });
+    const [customer, agent] = base.messages;
+    return {
+      ...base,
+      messages: [
+        { ...customer, reactions: [{ emoji: '👀', count: 1, mine: false }] },
+        agent,
+        { ...humanReply, ...reply },
+      ],
+    };
+  };
+
+  async function open(config: Partial<WidgetConfig>, routes: Record<string, unknown> = {}) {
+    const w = await mountWidget({
+      config,
+      routes: {
+        'GET /conversations/cnv_1': conversation(),
+        'GET /conversations/cnv_1/presence': { typing: null },
+        ...routes,
+      },
+    });
+    w.widget.open({ name: 'chat', conversationId: 'cnv_1' });
+    await flush(30);
+    return w;
+  }
+
+  it("shows the team's reactions on the visitor's message, read only", async () => {
+    const w = await open(withReactions);
+    const chip = w.$('.reacts--customer .react');
+    expect(chip?.tagName).toBe('SPAN');
+    expect(chip?.getAttribute('aria-label')).toBe('The team reacted with 👀');
+    // No way to react to an agent answer: it keeps its helpful / not helpful vote.
+    expect(w.$$('.reactAdd')).toHaveLength(1);
+  });
+
+  it("lets the visitor react to a teammate's reply and take it back", async () => {
+    const w = await open(withReactions, {
+      'POST /conversations/cnv_1/messages/msg_3/reactions': {
+        reactions: [{ emoji: '❤️', count: 1, mine: true }],
+      },
+    });
+    w.click('.reactAdd');
+    await flush();
+    const picks = w.$$('.reactPick');
+    expect(picks.map((b) => b.textContent)).toEqual(['👍', '❤️', '😂', '🎉', '😮', '🙏']);
+    picks[1]!.click();
+    await flush(20);
+    expect(w.$('.reactPicker')).toBeNull();
+    const posted = w.server.calls.find(
+      (c) => c.path === '/conversations/cnv_1/messages/msg_3/reactions',
+    );
+    expect(posted?.body).toEqual({ emoji: '❤️' });
+    const mine = w.$('.reacts--agent .react--mine');
+    expect(mine?.textContent).toBe('❤️1');
+    expect(mine?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('puts the reaction back and says so when it does not save', async () => {
+    const w = await open(withReactions, {
+      'POST /conversations/cnv_1/messages/msg_3/reactions': new Response(
+        JSON.stringify({ error: { code: 'upstream_failed', message: 'x' } }),
+        { status: 502, headers: { 'content-type': 'application/json' } },
+      ),
+    });
+    w.click('.reactAdd');
+    await flush();
+    w.$$('.reactPick')[0]!.click();
+    await flush(20);
+    expect(w.$('.reacts--agent .react')).toBeNull();
+    expect(w.text('.notice')).toContain('That reaction did not save');
+  });
+
+  it('offers nothing to react with when the extension does not take reactions', async () => {
+    const w = await open({ support: { human: true, presence: true } } as Partial<WidgetConfig>);
+    expect(w.$('.reactAdd')).toBeNull();
+    // What the team reacted still shows.
+    expect(w.$('.reacts--customer .react')).not.toBeNull();
+  });
+});
+
+/* ------------------------------------------------------- message length */
+
+describe('a message longer than the chat takes', () => {
+  const limited = { ...baseConfig, agent: { name: 'Fern', avatarUrl: null, maxMessageLength: 20 } };
+
+  it('says so under the chat box and holds the send button, before anything is sent', async () => {
+    const w = await openChat({ config: limited });
+    const input = w.$('.composer textarea') as HTMLTextAreaElement;
+    input.value = 'x'.repeat(25);
+    input.dispatchEvent(new Event('input'));
+
+    expect(w.$('.composer__limit')?.hidden).toBe(false);
+    expect(w.text('.composer__limit')).toContain('25 of 20 characters');
+    expect(w.$('.composer__send')?.hasAttribute('disabled')).toBe(true);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await flush();
+    expect(bodies(w.server, '/chat')).toHaveLength(0);
+    expect(input.value).toHaveLength(25);
+
+    input.value = 'x'.repeat(20);
+    input.dispatchEvent(new Event('input'));
+    expect(w.$('.composer__limit')?.hidden).toBe(true);
+    expect(w.$('.composer__send')?.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('puts a message the server refused as too long back in the chat box, keeping the thread', async () => {
+    const w = await openChat({ routes: { 'GET /conversations/cnv_1': thread() } });
+    w.widget.go({ name: 'chat', conversationId: 'cnv_1' });
+    await flush();
+    w.server.status('/chat', 403, {
+      error: {
+        code: 'blocked',
+        message: 'That message is too long. Keep it under 10,000 characters.',
+        details: { reason: 'message_too_long', maxLength: 10000 },
+      },
+    });
+    await w.send('A very long explanation');
+
+    // Sent once, to the same conversation: a refusal is not a lost conversation.
+    expect(
+      (bodies(w.server, '/chat') as { conversationId: string | null }[]).map(
+        (b) => b.conversationId,
+      ),
+    ).toEqual(['cnv_1']);
+    expect(w.widget.store.state.conversationId).toBe('cnv_1');
+    expect(w.$$('.bubble--customer').map((b) => b.textContent)).toEqual(['Can someone call me?']);
+    expect((w.$('.composer textarea') as HTMLTextAreaElement).value).toBe(
+      'A very long explanation',
+    );
+    expect(w.text('.notice--bad')).toContain('Keep it under 10,000 characters.');
+    expect(w.$('.notice--bad .notice__retry')).toBeNull();
   });
 });

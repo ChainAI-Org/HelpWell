@@ -27,6 +27,7 @@
  * whole has not been resolved yet.
  */
 
+import { isAlertSound, playAlertSound } from '@helpwell/ui';
 import {
   ApiError,
   type Attachment,
@@ -38,15 +39,23 @@ import {
 } from '../api.js';
 import type { ViewContext } from '../context.js';
 import { h, replace } from '../dom.js';
-import { activityClock, FAST_POLL_MS, IDLE_POLL_MS, poller, typingSender } from '../live.js';
+import {
+  activityClock,
+  draftSender,
+  FAST_POLL_MS,
+  IDLE_POLL_MS,
+  poller,
+  typingSender,
+} from '../live.js';
 import { renderRich } from '../media.js';
 import type { ChatMessage, State } from '../state.js';
 import { humanCheck } from '../turnstile.js';
-import { agentAvatar } from './agent.js';
+import { agentAvatar, personPhoto } from './agent.js';
 import { attachmentList, uploader } from './attachments.js';
 import { empty, iconEl, notice } from './common.js';
 import { emailCard } from './email-card.js';
 import { preChatForm } from './prechat.js';
+import { reactionRow, toggleMine } from './reactions.js';
 import { supportEmailLine, supportEmailOf } from './support-email.js';
 
 /** How close to the newest message still counts as being at it, in pixels. */
@@ -57,9 +66,12 @@ const ANSWER_GAP = 12;
 /** What the composer calls back into the view with. */
 interface ComposerHandlers {
   send: (text: string) => Promise<void>;
-  /** The draft changed: `true` while there is something in it. */
-  drafting: (hasText: boolean) => void;
+  /** The chat box changed; its whole text. */
+  drafting: (text: string) => void;
 }
+
+/** An id the server gave a message: a UUID, or the install's own `msg_...`. */
+const SERVER_ID = /^(?!local_|proactive_)[A-Za-z0-9_-]{1,64}$/;
 
 export function chatView(context: ViewContext): HTMLElement {
   const { store, api, signal } = context;
@@ -151,6 +163,7 @@ export function chatView(context: ViewContext): HTMLElement {
     input: HTMLTextAreaElement;
     honeypot: () => string;
     clear: () => void;
+    restore: (text: string) => void;
   } {
     const input = h('textarea', {
       rows: '1',
@@ -174,10 +187,28 @@ export function chatView(context: ViewContext): HTMLElement {
     });
     button.appendChild(iconEl('send'));
 
+    // Said under the chat box as soon as a message runs past what the chat
+    // takes, so nothing long is typed only to fail on send.
+    const limit = h('p', { class: 'composer__limit', id: 'hw-composer-limit', hidden: true });
+    const maxLength = config?.agent?.maxMessageLength;
+    const tooLong = () =>
+      typeof maxLength === 'number' && maxLength > 0 && input.value.trim().length > maxLength;
+
     const grow = () => {
       input.style.height = 'auto';
       input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
-      button.toggleAttribute('disabled', input.value.trim().length === 0);
+      const over = tooLong();
+      button.toggleAttribute('disabled', input.value.trim().length === 0 || over);
+      limit.hidden = !over;
+      if (over && maxLength) {
+        const length = input.value.trim().length;
+        limit.textContent = `${length.toLocaleString('en-US')} of ${maxLength.toLocaleString('en-US')} characters. Shorten it, or send it in two messages.`;
+        input.setAttribute('aria-describedby', limit.id);
+        input.setAttribute('aria-invalid', 'true');
+      } else {
+        input.removeAttribute('aria-describedby');
+        input.removeAttribute('aria-invalid');
+      }
     };
 
     const clear = () => {
@@ -185,16 +216,25 @@ export function chatView(context: ViewContext): HTMLElement {
       grow();
     };
 
+    // The server refused the message as too long: it comes back to shorten,
+    // unless the visitor has already started typing something else.
+    const restore = (text: string) => {
+      if (input.value.trim()) return;
+      input.value = text;
+      grow();
+      input.focus();
+    };
+
     const submit = () => {
       const text = input.value;
-      if (!text.trim()) return;
+      if (!text.trim() || tooLong()) return;
       clear();
       void handlers.send(text);
     };
 
     input.addEventListener('input', () => {
       grow();
-      handlers.drafting(input.value.trim().length > 0);
+      handlers.drafting(input.value);
     });
     input.addEventListener('keydown', (event) => {
       // Enter sends. Shift+Enter is a newline, which is what people expect.
@@ -210,10 +250,11 @@ export function chatView(context: ViewContext): HTMLElement {
       {},
       challengeSlot,
       files.strip,
+      limit,
       h('div', { class: 'composer' }, trap, files.button, input, button),
     );
 
-    return { el, input, honeypot: () => trap.value, clear };
+    return { el, input, honeypot: () => trap.value, clear, restore };
   }
 
   /* ------------------------------------------------------------ email card */
@@ -234,6 +275,17 @@ export function chatView(context: ViewContext): HTMLElement {
   /** True while an existing conversation is being fetched. */
   let loading = false;
   let refreshing = false;
+  /** The reply whose quick reactions are open, and how many reactions are still saving. */
+  let reactingTo: string | null = null;
+  let pickerFresh = false;
+  /**
+   * What this conversation has already drawn: messages, and reactions by message. The thread is
+   * rebuilt on every poll, and only what is new animates in, so nothing already on screen
+   * flickers.
+   */
+  let drawnFor: string | null = null;
+  const drawn = new Set<string>();
+  let reactionsSaving = 0;
 
   const activity = activityClock(wrap, signal);
   const typing = support?.typing
@@ -242,10 +294,27 @@ export function chatView(context: ViewContext): HTMLElement {
         if (id && humanMode) await api.typing(id, isTyping);
       })
     : null;
-  signal.addEventListener('abort', () => typing?.stop(), { once: true });
+  // The typing preview: only when the team's side asked for it (presence), and only ever the
+  // chat box's own text. No other field in the widget is sent.
+  const preview = support?.typing
+    ? draftSender(async (draft) => {
+        const id = store.state.conversationId;
+        if (id && humanMode) await api.typing(id, draft.length > 0, draft);
+      })
+    : null;
+  signal.addEventListener(
+    'abort',
+    () => {
+      typing?.stop();
+      preview?.stop();
+    },
+    { once: true },
+  );
 
-  function drafting(hasText: boolean): void {
-    if (humanMode && store.state.conversationId) typing?.update(hasText);
+  function drafting(text: string): void {
+    if (!humanMode || !store.state.conversationId) return;
+    if (presence?.typingPreview) preview?.update(text);
+    else typing?.update(text.trim().length > 0);
   }
 
   // Polling only happens with an extension: without one no person can answer.
@@ -263,8 +332,12 @@ export function chatView(context: ViewContext): HTMLElement {
             ? FAST_POLL_MS
             : IDLE_POLL_MS,
         tick: async () => {
-          await refresh();
+          const replied = await refresh();
           if (humanMode) await refreshPresence();
+          // A person's reply: its sound, once presence says which (it can arrive with the
+          // takeover itself, before presence was ever asked).
+          const sound = presence?.replySound;
+          if (replied && humanMode && isAlertSound(sound)) playAlertSound(sound);
         },
       })
     : null;
@@ -291,8 +364,15 @@ export function chatView(context: ViewContext): HTMLElement {
       markedIds.clear();
       seenConversationId = id;
     }
+    // A person's replies, and the agent's answers, so an answer they saw is not emailed to them.
+    // Only messages the server stored: not one still sending, nor a proactive opener.
     const ids = store.state.messages
-      .filter((message) => message.role === 'human' && !markedIds.has(message.id))
+      .filter(
+        (message) =>
+          (message.role === 'human' || message.role === 'agent') &&
+          !markedIds.has(message.id) &&
+          SERVER_ID.test(message.id),
+      )
       .slice(0, 100)
       .map((message) => message.id);
     if (!ids.length) return;
@@ -360,6 +440,8 @@ export function chatView(context: ViewContext): HTMLElement {
     if (conversation.uploads !== undefined) threadUploads = conversation.uploads;
 
     const patch: Partial<State> = {};
+    const closed = conversation.closed === true;
+    if (closed !== store.state.conversationClosed) patch.conversationClosed = closed;
     if (typeof conversation.botVerified === 'boolean') patch.botVerified = conversation.botVerified;
     if (conversation.emailAsk !== undefined) patch.emailAsk = conversation.emailAsk;
     const contact = conversation.contact;
@@ -375,13 +457,23 @@ export function chatView(context: ViewContext): HTMLElement {
     if (Object.keys(patch).length > 0) store.set(patch);
   }
 
-  async function refresh(): Promise<void> {
+  /** Fetch the thread again. True when it brought a new reply from a person. */
+  async function refresh(): Promise<boolean> {
     const id = store.state.conversationId;
-    if (!id || signal.aborted || store.state.sending || refreshing || loading) return;
+    if (!id || signal.aborted || store.state.sending || refreshing || loading) return false;
+    // A poll that left before a reaction saved would bring the old reactions back.
+    if (reactionsSaving > 0) return false;
     refreshing = true;
+    let personReplied = false;
     try {
       const conversation = await api.conversation(id, signal);
-      if (signal.aborted || store.state.conversationId !== id || store.state.sending) return;
+      if (
+        signal.aborted ||
+        store.state.conversationId !== id ||
+        store.state.sending ||
+        reactionsSaving > 0
+      )
+        return false;
       applyThread(conversation);
       if (JSON.stringify(store.state.messages) !== JSON.stringify(conversation.messages)) {
         // A reply from a person arrives here. Shown from its start, as the
@@ -393,6 +485,7 @@ export function chatView(context: ViewContext): HTMLElement {
         const reply = conversation.messages.find(
           (m) => !known.has(m.id) && (m.role === 'agent' || m.role === 'human'),
         );
+        personReplied = conversation.messages.some((m) => !known.has(m.id) && m.role === 'human');
         store.set({ messages: conversation.messages });
         if (reading) syncJump();
         else if (reply) revealAnswer(reply.id);
@@ -406,6 +499,7 @@ export function chatView(context: ViewContext): HTMLElement {
     } finally {
       refreshing = false;
     }
+    return personReplied;
   }
 
   async function refreshPresence(): Promise<void> {
@@ -498,7 +592,13 @@ export function chatView(context: ViewContext): HTMLElement {
     shown = snapshot(store.state);
     handoffSlot.hidden = !store.state.conversationId;
     files.setPolicy(uploadPolicy());
+    // The thread is rebuilt on every poll: a reaction button that had focus keeps it.
+    const root = thread.getRootNode() as Document | ShadowRoot;
+    const focused = root.activeElement;
+    const focusKey =
+      focused instanceof HTMLElement && thread.contains(focused) ? focused.dataset.focusKey : '';
     replace(thread);
+    if (focusKey) queueMicrotask(() => refocus(focusKey));
 
     if (loading) {
       thread.appendChild(threadSkeleton());
@@ -539,8 +639,69 @@ export function chatView(context: ViewContext): HTMLElement {
     if (sending) {
       thread.appendChild(h('div', { class: 'agentRow' }, agentAvatar(config, 24), typingBubble()));
     } else if (presence?.typing) thread.appendChild(typingBubble(presence.typing.name));
+    pickerFresh = false;
     void markVisibleReplies();
   }
+
+  function refocus(key: string): void {
+    for (const el of thread.querySelectorAll<HTMLElement>('[data-focus-key]')) {
+      if (el.dataset.focusKey === key) {
+        el.focus({ preventScroll: true });
+        return;
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------- reactions */
+
+  function setReacting(messageId: string | null, focus?: string): void {
+    reactingTo = messageId;
+    pickerFresh = Boolean(messageId);
+    renderThread();
+    if (focus) refocus(focus);
+  }
+
+  /** The visitor's reaction on a person's reply, shown at once and saved after. */
+  function react(messageId: string, emoji: string): void {
+    const id = store.state.conversationId;
+    if (!id) return;
+    const before = store.state.messages.find((m) => m.id === messageId)?.reactions;
+    const put = (reactions: ChatMessage['reactions']) =>
+      store.set((state) => ({
+        messages: state.messages.map((m) => (m.id === messageId ? { ...m, reactions } : m)),
+      }));
+    const fromPicker = reactingTo === messageId;
+    reactingTo = null;
+    put(toggleMine(before, emoji));
+    if (fromPicker) queueMicrotask(() => refocus(`react-add:${messageId}`));
+    reactionsSaving++;
+    api
+      .react(id, messageId, emoji)
+      .then(({ reactions }) => {
+        if (store.state.conversationId === id) put(reactions);
+      })
+      .catch(() => {
+        if (store.state.conversationId !== id) return;
+        put(before);
+        setBanner('warn', 'That reaction did not save. Try again.');
+      })
+      .finally(() => {
+        reactionsSaving--;
+      });
+  }
+
+  // A tap anywhere else closes the quick reactions.
+  const closeReactions = (event: Event) => {
+    if (!reactingTo) return;
+    const path = event.composedPath();
+    if (path.some((el) => el instanceof HTMLElement && el.classList.contains('reactAnchor')))
+      return;
+    setReacting(null);
+  };
+  wrap.addEventListener('pointerdown', closeReactions);
+  signal.addEventListener('abort', () => wrap.removeEventListener('pointerdown', closeReactions), {
+    once: true,
+  });
 
   /**
    * Where the email card goes, if anywhere: under the agent message that
@@ -603,6 +764,7 @@ export function chatView(context: ViewContext): HTMLElement {
         if (signal.aborted) return;
         store.set({
           conversationId: conversation.id,
+          conversationClosed: false,
           messages: conversation.messages,
           sending: false,
           emailAsk: null,
@@ -623,11 +785,24 @@ export function chatView(context: ViewContext): HTMLElement {
   }
 
   function bubbleFor(message: ChatMessage): HTMLElement {
+    const conversation = store.state.conversationId;
+    if (drawnFor !== conversation) {
+      drawn.clear();
+      drawnFor = conversation;
+    }
+    const still = drawn.has(message.id);
+    drawn.add(message.id);
     if (message.role === 'event') {
-      return h('div', { class: 'bubble bubble--event', text: message.body });
+      return h('div', {
+        class: `bubble bubble--event${still ? ' bubble--still' : ''}`,
+        text: message.body,
+      });
     }
 
-    const group = h('div', { class: 'msgGroup', 'data-message-id': message.id });
+    const group = h('div', {
+      class: `msgGroup${still ? ' msgGroup--still' : ''}`,
+      'data-message-id': message.id,
+    });
     if (message.role === 'human')
       group.appendChild(
         h('div', {
@@ -646,17 +821,20 @@ export function chatView(context: ViewContext): HTMLElement {
         // breaks are paragraphs and lists, so the bubble stops keeping the
         // raw ones (styles.ts, `.bubble--rich`).
         bubble.classList.add('bubble--rich');
-        bubble.appendChild(
-          renderRich(message.body, { inlineVideo: config?.widget.media?.inlineVideo === true }),
-        );
+        bubble.appendChild(renderRich(message.body));
       } else {
         bubble.textContent = message.body;
       }
       // The agent's replies carry its avatar, as in any chat client; a
-      // person's replies are introduced by name above instead.
+      // person's replies are introduced by name above, and carry their photo
+      // when they have one.
+      const photo = message.role === 'human' ? personPhoto(message.authorAvatarUrl, 24) : null;
       if (message.role === 'agent') {
         group.classList.add('msgGroup--agent');
         group.appendChild(h('div', { class: 'agentRow' }, agentAvatar(config, 24), bubble));
+      } else if (photo) {
+        group.classList.add('msgGroup--agent');
+        group.appendChild(h('div', { class: 'agentRow' }, photo, bubble));
       } else {
         group.appendChild(bubble);
       }
@@ -672,6 +850,35 @@ export function chatView(context: ViewContext): HTMLElement {
 
     if (message.citations?.length) {
       group.appendChild(citationList(context, message.citations));
+    }
+
+    // Emoji reactions: the visitor's on a person's reply, the team's on the visitor's messages.
+    const canReact =
+      message.role === 'human' &&
+      Boolean(support?.reactions) &&
+      !message.failed &&
+      !message.id.startsWith('local_');
+    if (message.role === 'human' || message.role === 'customer') {
+      const reacts = reactionRow({
+        message,
+        canReact,
+        open: canReact && reactingTo === message.id,
+        fresh: pickerFresh,
+        isNew: (emoji) => {
+          const key = `${message.id}\u0000${emoji}`;
+          const fresh = still && !drawn.has(key);
+          drawn.add(key);
+          return fresh;
+        },
+        indent: group.classList.contains('msgGroup--agent'),
+        toggle: (emoji) => react(message.id, emoji),
+        setOpen: (open) =>
+          setReacting(
+            open ? message.id : null,
+            open ? `react-pick:${message.id}:👍` : `react-add:${message.id}`,
+          ),
+      });
+      if (reacts) group.appendChild(reacts);
     }
 
     if (message.failed) {
@@ -706,6 +913,7 @@ export function chatView(context: ViewContext): HTMLElement {
     const trimmed = text.trim();
     if (!trimmed || store.state.sending) return;
     typing?.update(false);
+    preview?.clear();
 
     const optimistic: ChatMessage = {
       id: `local_${Date.now()}`,
@@ -766,14 +974,18 @@ export function chatView(context: ViewContext): HTMLElement {
         // 403 or 404 on a conversation means it is not ours any more: the
         // cookie changed, or the visitor was reset in another tab. Start a
         // new one, once, rather than fail on every send from here on.
+        // A message the server refused (too long, blocked) is not a lost
+        // conversation: the thread stays as it is.
         const lost =
           error instanceof ApiError &&
           (error.status === 403 || error.status === 404) &&
+          error.code !== 'blocked' &&
           !error.needsHumanCheck;
         if (!lost || !target || stale()) throw error;
         target = null;
         store.set((state) => ({
           conversationId: null,
+          conversationClosed: false,
           botVerified: false,
           emailAsk: null,
           messages: state.messages.filter((m) => m.id === optimistic.id),
@@ -784,6 +996,8 @@ export function chatView(context: ViewContext): HTMLElement {
 
       store.set((state) => ({
         conversationId: reply.conversationId,
+        // Writing in a closed conversation reopens it.
+        conversationClosed: false,
         sending: false,
         proactiveId: null,
         // The server has marked the conversation; later messages skip the check.
@@ -830,6 +1044,18 @@ export function chatView(context: ViewContext): HTMLElement {
     } catch (error) {
       if (stale()) return;
       const failure = error instanceof ApiError ? error : null;
+      // Too long: nothing was sent, so the words go back in the chat box with
+      // the reason, rather than sitting in a failed bubble a retry cannot fix.
+      if (failure?.details.reason === 'message_too_long') {
+        store.set((state) => ({
+          sending: false,
+          messages: state.messages.filter((m) => m.id !== optimistic.id),
+        }));
+        composer.restore(text);
+        setBanner('bad', failure.message);
+        scrollToEnd();
+        return;
+      }
       store.set((state) => ({
         sending: false,
         messages: state.messages.map((m) => (m.id === optimistic.id ? { ...m, failed: true } : m)),

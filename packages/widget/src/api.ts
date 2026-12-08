@@ -28,12 +28,20 @@ export interface ThreadMessage {
   id: string;
   role: 'customer' | 'agent' | 'human' | 'event';
   authorName?: string | null;
+  /** The teammate's photo on a person's reply; none shows no picture. */
+  authorAvatarUrl?: string | null;
   body: string;
   citations: Citation[];
   feedback: 'helpful' | 'not_helpful' | null;
   createdAt: string;
   /** Files on the message. Only a support extension ever stores any. */
   attachments?: Attachment[];
+  /**
+   * Emoji reactions, grouped by emoji: the team's on the visitor's messages,
+   * the visitor's (`mine`) on a person's replies. Only a support extension
+   * stores any.
+   */
+  reactions?: Reaction[];
   /**
    * On an agent answer that left its question open (the docs did not cover
    * it, the agent flagged it, or no model answered), as the server judged it.
@@ -42,6 +50,12 @@ export interface ThreadMessage {
   unresolved?: boolean;
   /** On an agent answer to small talk, which the support email ignores. */
   smallTalk?: boolean;
+}
+
+export interface Reaction {
+  emoji: string;
+  count: number;
+  mine: boolean;
 }
 
 /** A file a visitor attached, as a support extension stored it. */
@@ -69,6 +83,8 @@ export interface ConversationThread {
   /** The newest agent message that asked for an email. */
   emailAsk?: { messageId: string; reason?: string } | null;
   botVerified?: boolean;
+  /** The team closed it: still readable, and writing reopens it, but Home leaves it off. */
+  closed?: boolean;
   uploads?: UploadPolicy | null;
 }
 
@@ -77,6 +93,10 @@ export interface Presence {
   typing: { name: string } | null;
   seenUpTo?: string;
   notice?: { text: string; askEmail?: boolean };
+  /** The team asked to see what the visitor types before it is sent. */
+  typingPreview?: boolean;
+  /** The sound a person's reply plays as it arrives (`@helpwell/ui` ALERT_SOUNDS). */
+  replySound?: string;
 }
 
 export type StatusLevel =
@@ -95,13 +115,38 @@ export interface WidgetStatus {
   updatedAt: string | null;
 }
 
+/**
+ * The pages a Home block shows on: globs like the display rules', exclude
+ * wins, and an empty include means every page.
+ */
+export interface HomeBlockPages {
+  include?: string[];
+  exclude?: string[];
+}
+
+/** A Home screen for some pages (`widget.home.pages`). */
+export interface HomePageVersion {
+  id: string;
+  name?: string;
+  match?: string[];
+  blocks?: HomeBlock[];
+}
+
 /** One block on the Home tab (`widget.home.blocks`). */
-export type HomeBlock =
+export type HomeBlock = (
   | { type: 'search' }
   | { type: 'conversation' }
   | { type: 'newConversation' }
-  | { type: 'articles'; title?: string; collection?: string; slugs?: string[]; limit?: number }
+  | {
+      type: 'articles';
+      title?: string;
+      collection?: string;
+      slugs?: string[];
+      limit?: number;
+      sort?: 'order' | 'latest';
+    }
   | { type: 'updates'; title?: string; count?: number }
+  | { type: 'blog'; title?: string; url?: string; count?: number }
   | { type: 'status' }
   | { type: 'links'; title?: string; items?: { label: string; url: string; icon?: string }[] }
   | {
@@ -111,13 +156,28 @@ export type HomeBlock =
       image?: string;
       cta?: { label?: string; url?: string };
     }
+  | { type: 'video'; title?: string; url?: string; caption?: string }
+  | {
+      type: 'event';
+      title?: string;
+      /** ISO 8601. */
+      startsAt?: string;
+      body?: string;
+      image?: string;
+      cta?: { label?: string; url?: string };
+    }
   | { type: 'form'; formId?: string }
+  | { type: 'embed'; title?: string; url?: string; height?: number }
+  | { type: 'custom'; name?: string; data?: string }
   // A block a newer server knows and this widget does not: skipped.
-  | { type: string; [key: string]: unknown };
+  | { type: string; [key: string]: unknown }
+) & { pages?: HomeBlockPages };
 
 export interface ConversationSummary {
   id: string;
   status: string;
+  /** The team closed it. */
+  closed?: boolean;
   topic: string | null;
   lastMessageAt: string;
   snippet: string;
@@ -138,6 +198,15 @@ export interface ArticleSummary {
   description: string | null;
   collection: string;
   reading_minutes: number;
+  /** When it last changed: how the "latest" articles block orders them. */
+  updated_at?: string;
+}
+
+export interface BlogPost {
+  title: string;
+  url: string;
+  excerpt: string;
+  publishedAt: string | null;
 }
 
 export interface ArticleDetail extends ArticleSummary {
@@ -185,8 +254,12 @@ export interface WidgetConfig {
     uploads?: UploadPolicy | null;
     typing?: boolean;
     presence?: boolean;
+    /** Visitors can react to a person's replies with an emoji. */
+    reactions?: boolean;
     /** The extension has messages and engagements to show: poll `GET /proactive`. */
     proactive?: boolean;
+    /** The extension may record visits: ask `GET /recording` (recording.ts). */
+    recording?: boolean;
   };
   /** Present only when the bot check is on and can run. */
   botCheck?: { provider: 'turnstile'; siteKey: string };
@@ -201,10 +274,20 @@ export interface WidgetConfig {
     supportEmail?: string | null;
   };
   /** Who answers. Absent from an older server; no avatar means the HelpWell mark. */
-  agent?: { name: string; avatarUrl: string | null };
+  agent?: {
+    name: string;
+    avatarUrl: string | null;
+    /** The longest chat message the server takes, in characters. Absent from an older server. */
+    maxMessageLength?: number;
+  };
   widget: {
-    /** `draggable` starts bottom right; the visitor can move it anywhere (drag.ts). */
+    /** The corner it starts in. `draggable` is the older bottom right and movable. */
     position: 'bottom-right' | 'bottom-left' | 'draggable';
+    /**
+     * The visitor can drag the launcher anywhere (drag.ts). Absent from an
+     * older server, which means movable too.
+     */
+    movable?: boolean;
     offset: { x: number; y: number };
     zIndex: number;
     tabs: { home: boolean; messages: boolean; help: boolean; updates: boolean; roadmap: boolean };
@@ -234,8 +317,11 @@ export interface WidgetConfig {
        * `askForEmail` banner on the reply.
        */
       timing: 'before' | 'after';
-      fields: ('email' | 'name')[];
+      /** `first_name` and `last_name` are two boxes side by side, sent together as the name. */
+      fields: ('email' | 'name' | 'first_name' | 'last_name')[];
       requireEmail: boolean;
+      /** Turn away free mailbox providers and throwaway addresses (work-email.ts). Absent: off. */
+      requireWorkEmail?: boolean;
       consentLine: string;
     };
     /** A status page. When set, the Home tab links to it. */
@@ -248,7 +334,11 @@ export interface WidgetConfig {
      */
     greeting?: { title?: string; subtitle?: string };
     /** Absent from an older server, which means the old Home layout. */
-    home?: { blocks: HomeBlock[] };
+    /**
+     * `pages`: Home screens of their own for some pages. The first whose
+     * `match` globs fit the visitor's page replaces `blocks` there.
+     */
+    home?: { blocks: HomeBlock[]; pages?: HomePageVersion[] };
     media?: { inlineVideo: boolean };
     status?: { mode: 'auto' | 'manual'; level: StatusLevel; message: string };
   };
@@ -272,6 +362,12 @@ export interface WidgetConfig {
     /** How updates are grouped: by version, or under month headings. Absent: by version. */
     groupBy?: 'version' | 'date';
     roadmapEnabled: boolean;
+    /**
+     * Whether anything is published. False hides the tab; absent (an older
+     * server) shows it as before.
+     */
+    hasEntries?: boolean;
+    hasRoadmap?: boolean;
     whoCanSubmit: 'identified' | 'anyone';
   };
   unread: number;
@@ -489,7 +585,12 @@ export class Api {
   config = () => this.request<WidgetConfig | null>('/config');
 
   identify = (token: string) =>
-    this.request<{ contactId: string; identified: boolean; firstName?: string }>('/identify', {
+    this.request<{
+      contactId: string;
+      identified: boolean;
+      firstName?: string;
+      fields?: Record<string, string>;
+    }>('/identify', {
       method: 'POST',
       json: { token },
     });
@@ -505,6 +606,23 @@ export class Api {
       this.#visitor?.clear();
     }
   };
+
+  /** Where the visitor is (pages.ts): a page they opened, still open, or left. */
+  pages = (
+    input: {
+      url?: string;
+      title?: string | null;
+      view?: string;
+      left?: boolean;
+      earlier?: { url: string; title: string | null; at: string }[];
+    },
+    init: { keepalive?: boolean } = {},
+  ) =>
+    this.request<{ tracked: boolean; view: string | null }>('/pages', {
+      method: 'POST',
+      json: input,
+      ...init,
+    });
 
   track = (name: string, props?: Record<string, unknown>, url?: string) =>
     this.request<void>('/track', { method: 'POST', json: { name, props, url } });
@@ -543,6 +661,12 @@ export class Api {
     });
   };
 
+  /** Whether the support extension wants this visit recorded (recording.ts). */
+  recording = (query: URLSearchParams) =>
+    this.request<{
+      recording?: { scriptUrl?: unknown; endpoint?: unknown; token?: unknown } | null;
+    }>(`/recording?${query}`);
+
   proactiveEvent = (id: string, event: 'seen' | 'clicked' | 'dismissed', anonymousId: string) =>
     this.request<void>(`/proactive/${encodeURIComponent(id)}/events`, {
       method: 'POST',
@@ -562,10 +686,11 @@ export class Api {
       { method: 'POST', json: input },
     );
 
-  typing = (id: string, typing: boolean) =>
+  /** With `draft`, the unsent text in the chat box (a typing preview the team asked for). */
+  typing = (id: string, typing: boolean, draft?: string) =>
     this.request<void>(`/conversations/${encodeURIComponent(id)}/typing`, {
       method: 'POST',
-      json: { typing },
+      json: draft === undefined ? { typing } : { typing, draft },
     });
 
   presence = (id: string, signal?: AbortSignal) =>
@@ -659,6 +784,12 @@ export class Api {
       signal,
     });
 
+  react = (id: string, messageId: string, emoji: string) =>
+    this.request<{ reactions: Reaction[] }>(
+      `/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/reactions`,
+      { method: 'POST', json: { emoji } },
+    );
+
   conversations = (signal?: AbortSignal) =>
     this.request<{ items: ConversationSummary[] }>('/conversations', { signal });
 
@@ -679,6 +810,10 @@ export class Api {
       `/search?source=widget&limit=${limit}&q=${encodeURIComponent(query)}`,
       { signal },
     );
+
+  /** The posts of a blog feed a saved Blog posts block names. */
+  blog = (feed: string, signal?: AbortSignal) =>
+    this.request<{ items: BlogPost[] }>(`/blog?feed=${encodeURIComponent(feed)}`, { signal });
 
   collections = (signal?: AbortSignal) =>
     this.request<{
