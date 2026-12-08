@@ -38,6 +38,7 @@ import { KNOWLEDGE_IMPORT_JS } from './knowledge-import.js';
 import { MODEL_PICKER_JS } from './model-picker.js';
 import { PREVIEW_FRAME_JS } from './preview-frame.js';
 import { ARTICLE_PREVIEW_JS, PLAYBOOK_PREVIEW_JS } from './previews.js';
+import { PUBLISH_ALL_JS } from './publish-all.js';
 import {
   CHANGELOG_PREVIEW_JS,
   HOME_BLOCKS_JS,
@@ -70,6 +71,7 @@ const SOURCES = {
   'greeting-fields': GREETING_FIELDS_JS,
   'preview-frame': PREVIEW_FRAME_JS,
   'changelog-preview': CHANGELOG_PREVIEW_JS,
+  'publish-all': PUBLISH_ALL_JS,
 } as const;
 
 export type ClientScriptName = keyof typeof SOURCES;

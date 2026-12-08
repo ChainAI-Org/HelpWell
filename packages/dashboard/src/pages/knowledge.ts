@@ -152,6 +152,8 @@ export interface KnowledgeView {
   editCollections?: boolean;
   /** Slug -> how many of the agent's answers cited it in the last `CITED_DAYS` days. */
   cited?: Map<string, number>;
+  /** Drafts waiting to publish, with Review one by one and Publish all (drafts.ts). */
+  draftsPanel?: RawHtml | null;
 }
 
 /**
@@ -331,6 +333,7 @@ ${empty('knowledge', 'Nothing matches that', 'Try a different search.', null)}`;
 
   return html`
 ${toolbar}
+${view.draftsPanel ?? null}
 ${
   shown.length === 0
     ? html`<p class="db-kb__none">${view.q ? `${NONE_IN[status]} that match${status === 'draft' ? '' : 'es'} “${view.q}”.` : `${NONE_IN[status]}.`}</p>`

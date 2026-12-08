@@ -220,6 +220,12 @@ export interface DashboardConfig extends ModelConfig {
    */
   importJobs?: ImportJobs;
   /**
+   * The knowledge base's drafts panel, review one by one and Publish all (drafts.ts). On by
+   * default; a host that reviews drafts its own way, as HelpWell Cloud does with its knowledge base
+   * plan, turns it off so the list shows one panel, not two.
+   */
+  draftReview?: boolean;
+  /**
    * Render pages without the left rail and the outer shell, so a host can
    * wrap them in its own navigation. Links stay under `basePath`; the
    * settings island and forms work as before.

@@ -58,6 +58,7 @@ import { sql } from 'drizzle-orm';
 import { dashboardAssetStore, uploadArticleImage } from './article-assets.js';
 import { button, empty, formatDateTime, notice } from './components.js';
 import { byMode } from './content-mode.js';
+import { draftsPanel, listDrafts, publishAllPost, reviewPost, reviewScreen } from './drafts.js';
 import { can, type DashboardContext, renderDashboard } from './layout.js';
 import { dashboardModel } from './model.js';
 import { gapContext } from './pages/gap-draft.js';
@@ -87,12 +88,15 @@ export async function knowledgeScreen(
   rest: string[],
   url: URL,
 ): Promise<Response> {
-  if (rest.length === 0) return listScreen(config.db, context, url, config.content?.write);
+  if (rest.length === 0)
+    return listScreen(config.db, context, url, config.content?.write, config.draftReview !== false);
   if (rest.length === 1 && rest[0] === 'new') return newScreen(config, context, url);
   // Underscored names are never a collection, so never an article's slug.
   if (rest.length === 1 && rest[0] === '_redirects') return redirectsScreen(config, context, url);
   if (rest.length === 1 && rest[0] === '_import') return importScreen(config, context, url);
   if (rest.length === 1 && rest[0] === '_templates') return templatesScreen(config, context, url);
+  if (rest.length === 1 && rest[0] === '_review' && config.draftReview !== false)
+    return reviewScreen(config, context, url);
 
   const slug = rest.join('/');
   if (url.searchParams.has('edit')) return editScreen(config, context, slug);
@@ -114,6 +118,16 @@ export async function knowledgePost(
   if (rest.length === 1 && rest[0] === '_import') return importPost(config, context, request);
   if (rest.length === 1 && rest[0] === '_collection')
     return collectionPost(config, context, request);
+  if (
+    config.draftReview !== false &&
+    rest.length === 1 &&
+    (rest[0] === '_review' || rest[0] === '_publish-all')
+  ) {
+    if (!can(context, 'content')) return page(context, 'Article', notFoundBody(context), 403);
+    return rest[0] === '_review'
+      ? reviewPost(config, context, request)
+      : publishAllPost(config, context, request);
+  }
 
   const form = await request.formData();
   const value = (name: string) => {
@@ -337,6 +351,7 @@ async function listScreen(
   context: DashboardContext,
   url: URL,
   collectionWriter?: ContentSource['write'],
+  draftReview = true,
 ): Promise<Response> {
   const q = url.searchParams.get('q')?.trim();
   const asked = url.searchParams.get('status');
@@ -369,10 +384,24 @@ async function listScreen(
     `),
   ]);
 
+  const published = url.searchParams.get('published');
+  const panel = draftsPanel(
+    context,
+    draftReview ? await listDrafts(db) : [],
+    new Map(collections.map((c) => [c.id, c.title])),
+    published === null
+      ? undefined
+      : {
+          published: Number(published) || 0,
+          skipped: Number(url.searchParams.get('skipped')) || 0,
+        },
+  );
+
   return page(
     context,
     'Knowledge base',
     knowledgePage(context, rowsOf<ArticleRow>(result), {
+      draftsPanel: panel,
       q: q ?? undefined,
       status,
       collections: new Map(collections.map((c) => [c.id, c]) as [string, CollectionLook][]),
@@ -737,7 +766,7 @@ async function writableCollections(db: Db): Promise<{ id: string; title: string 
 }
 
 /** Image paths in an edited article point where the API serves them, as `sync` would. */
-function mediaPaths(config: DashboardConfig, context: DashboardContext): MediaPaths {
+export function mediaPaths(config: DashboardConfig, context: DashboardContext): MediaPaths {
   if (config.content) return { apiPath: context.apiPath, screenshots: config.content.screenshots };
   const docs = config.docsDir ?? 'docs';
   return {
@@ -788,7 +817,7 @@ async function savedMessage(
  * as text and never fails the save: the file is already written. With no
  * model, it is indexed as text and the next sync with one embeds it.
  */
-async function embedOnSave(
+export async function embedOnSave(
   config: DashboardConfig,
 ): Promise<{ model?: ModelPort; embeddingModel?: string }> {
   const settings = await new SettingsStore(config.db).get();
@@ -800,7 +829,7 @@ function isStatus(value: string): value is ArticleStatus {
   return (ARTICLE_STATUSES as readonly string[]).includes(value);
 }
 
-function page(
+export function page(
   context: DashboardContext,
   title: string,
   body: ReturnType<typeof articlePage>,
