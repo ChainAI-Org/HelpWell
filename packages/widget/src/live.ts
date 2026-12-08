@@ -9,7 +9,9 @@
  * for the person watching, and costs next to nothing for a tab left open all
  * afternoon.
  *
- * Typing goes the other way, throttled to one call every 3 seconds.
+ * Typing goes the other way, throttled to one call every 3 seconds. When the
+ * extension asks for a typing preview, the unsent text goes with it instead,
+ * up to four times a second (`draftSender`).
  */
 
 export const FAST_POLL_MS = 3_000;
@@ -19,6 +21,10 @@ export const IDLE_AFTER_MS = 60_000;
 export const TYPING_THROTTLE_MS = 3_000;
 /** A visitor who stops typing for this long has stopped typing. */
 export const TYPING_IDLE_MS = 5_000;
+/** A typing preview sends the draft at most this often. */
+export const DRAFT_THROTTLE_MS = 250;
+/** The longest draft sent; the server keeps no more. */
+export const MAX_DRAFT = 2_000;
 
 export interface Poller {
   /** Poll now, and restart the clock. */
@@ -148,6 +154,98 @@ export function typingSender(send: (typing: boolean) => Promise<void>): {
       stopped = true;
       clearTimeout(trailing);
       clearTimeout(idle);
+    },
+  };
+}
+
+/**
+ * Blanks out anything shaped like a payment card number (13 to 19 digits,
+ * spaces or dashes allowed, passing the Luhn check), keeping the last four so
+ * the team can still tell which card was meant once the message is sent.
+ */
+export function maskCardNumbers(text: string): string {
+  return text.replace(/\d(?:[ -]?\d){12,18}/g, (match) => {
+    const digits = match.replace(/\D/g, '');
+    if (digits.length < 13 || digits.length > 19 || !luhn(digits)) return match;
+    return `•••• ${digits.slice(-4)}`;
+  });
+}
+
+function luhn(digits: string): boolean {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+  }
+  return sum % 10 === 0;
+}
+
+/**
+ * The typing preview: what the visitor has typed so far, sent at most once a
+ * quarter second while it changes, and the latest text always arrives. An empty box
+ * (cleared, or the message sent) is said at once, so the team never keeps
+ * reading words that are gone. Card numbers are blanked out before sending.
+ */
+export function draftSender(send: (draft: string) => Promise<void>): {
+  update(text: string): void;
+  /** The box is empty or the message was sent: say so now. */
+  clear(): void;
+  stop(): void;
+} {
+  let sent: string | null = null;
+  let sentAt = Number.NEGATIVE_INFINITY;
+  let wanted = '';
+  let trailing: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+
+  const deliver = (draft: string) => {
+    sent = draft;
+    sentAt = Date.now();
+    void send(draft).catch(() => {
+      // A preview is a nicety; the next keystroke sends it again.
+    });
+  };
+
+  const flush = () => {
+    trailing = undefined;
+    if (stopped || wanted === sent) return;
+    const wait = sentAt + DRAFT_THROTTLE_MS - Date.now();
+    if (wait > 0) {
+      trailing = setTimeout(flush, wait);
+      return;
+    }
+    deliver(wanted);
+  };
+
+  const clear = (): void => {
+    if (stopped) return;
+    wanted = '';
+    clearTimeout(trailing);
+    trailing = undefined;
+    // Nothing was ever shown, or the empty box was already said.
+    if (sent === null || sent === '') return;
+    deliver('');
+  };
+
+  return {
+    update(text: string) {
+      if (stopped) return;
+      const draft = maskCardNumbers(text.trim() ? text : '').slice(0, MAX_DRAFT);
+      if (!draft) {
+        clear();
+        return;
+      }
+      wanted = draft;
+      if (!trailing) flush();
+    },
+    clear,
+    stop() {
+      stopped = true;
+      clearTimeout(trailing);
     },
   };
 }

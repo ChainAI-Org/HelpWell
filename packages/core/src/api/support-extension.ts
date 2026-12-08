@@ -47,7 +47,23 @@ export interface SupportThreadMessage {
   feedback: 'helpful' | 'not_helpful' | null;
   createdAt: string;
   authorName?: string | null;
+  /** The teammate's photo on a person's reply (an https URL), when they have one. */
+  authorAvatarUrl?: string | null;
   attachments?: SupportAttachment[];
+  /**
+   * Emoji reactions on the message, grouped by emoji. The visitor reacts to
+   * a person's replies; the team reacts to the visitor's messages. Who on the
+   * team reacted is the extension's to keep: the widget sees only counts.
+   */
+  reactions?: SupportReaction[];
+}
+
+/** One emoji on a message, as the widget shows it. */
+export interface SupportReaction {
+  emoji: string;
+  count: number;
+  /** The visitor is one of those who reacted with it. */
+  mine: boolean;
 }
 
 export interface SupportThread {
@@ -72,6 +88,18 @@ export interface SupportPresence {
    * address for.
    */
   notice?: { text: string; askEmail?: boolean };
+  /**
+   * Ask the widget to send what the visitor has typed so far with `typing`,
+   * so the team can read a message before it is sent. Only the chat box is
+   * ever sent, never another field, and card numbers in it are blanked out.
+   */
+  typingPreview?: boolean;
+  /**
+   * A short sound the widget plays when a person's reply arrives, named as
+   * in `@helpwell/ui`'s ALERT_SOUNDS (`pop`, `ding`...). Absent: silent.
+   * Browsers only let it play once the visitor has clicked or typed.
+   */
+  replySound?: string;
 }
 
 /**
@@ -100,6 +128,31 @@ export interface ProactiveContext {
   utm?: { source?: string; medium?: string; campaign?: string };
   /** The browser's language, a BCP 47 tag such as `en-GB`, or empty. */
   locale?: string;
+}
+
+/**
+ * Who `recording` is asked about: the visit, as `proactive` is told it, plus
+ * the host app's own version when its page said (`data-app-version`).
+ */
+export interface RecordingContext extends ProactiveContext {
+  /** The host app's version, e.g. `2.4.1` or a commit, when the page set one. */
+  appVersion?: string;
+}
+
+/**
+ * Permission to record this visit, from the extension. The widget loads
+ * `scriptUrl` once and hands it `endpoint` and `token`; the recorder sends
+ * what it records straight to `endpoint`, never through HelpWell. HelpWell
+ * itself records nothing and keeps nothing. The script must never record
+ * password fields or card details.
+ */
+export interface RecordingGrant {
+  /** https, or a path on the API's own origin. */
+  scriptUrl: string;
+  /** Where the recorder posts its batches: https, or a path on the API's own origin. */
+  endpoint: string;
+  /** Opaque to HelpWell: what lets `endpoint` accept this visit's batches. */
+  token: string;
 }
 
 /** Who a proactive chat message is from, as the visitor sees it. */
@@ -231,6 +284,62 @@ export interface ContentManifest {
   catalog: EngageCatalog;
 }
 
+/**
+ * A question the team answered before, rewritten so it applies to anyone:
+ * no names, addresses, account details or anything else about one person.
+ */
+export interface PastAnswer {
+  question: string;
+  answer: string;
+  /**
+   * How closely it matched the question, 0 to 1. An answer that used it
+   * counts this toward its confidence score. Left out, 0.5.
+   */
+  strength?: number;
+  /**
+   * The host's own id for it, such as the conversation it came from. Kept
+   * with the answer that used it, so a team reviewing the answer can open it.
+   */
+  id?: string;
+}
+
+/** Who is asking, so a host can leave out what they should not see. */
+export interface PastAnswerContext {
+  conversationId: string;
+  contactId: string | null;
+}
+
+/** The most past answers the AI reads for one message, and their sizes. */
+export const MAX_PAST_ANSWERS = 3;
+export const MAX_PAST_QUESTION_CHARS = 500;
+export const MAX_PAST_ANSWER_CHARS = 2000;
+
+/** Past answers as the AI may read them: well formed, bounded and few. */
+export function cleanPastAnswers(value: unknown): PastAnswer[] {
+  if (!Array.isArray(value)) return [];
+  const out: PastAnswer[] = [];
+  for (const item of value) {
+    if (out.length >= MAX_PAST_ANSWERS) break;
+    if (!item || typeof item !== 'object') continue;
+    const { question, answer } = item as Record<string, unknown>;
+    if (typeof question !== 'string' || typeof answer !== 'string') continue;
+    const q = question.replaceAll('\0', '').trim().slice(0, MAX_PAST_QUESTION_CHARS);
+    const a = answer.replaceAll('\0', '').trim().slice(0, MAX_PAST_ANSWER_CHARS);
+    const raw = (item as Record<string, unknown>).strength;
+    const strength =
+      typeof raw === 'number' && Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0.5;
+    const id = (item as Record<string, unknown>).id;
+    if (q && a)
+      out.push({
+        question: q,
+        answer: a,
+        strength,
+        ...(typeof id === 'string' && id.trim() ? { id: id.trim().slice(0, 200) } : {}),
+      });
+  }
+  return out;
+}
+
 /** Optional host extension. The open-source API has no inbox, queue or email dependency. */
 export interface SupportExtension {
   afterReply(conversationId: string): Promise<void>;
@@ -238,7 +347,28 @@ export interface SupportExtension {
   handoff(conversationId: string, contactId: string): Promise<void>;
   markSeen?(conversationId: string, contactId: string, messageIds: string[]): Promise<void>;
   thread(conversationId: string): Promise<SupportThread | null>;
+  /**
+   * Which of these conversations the team has closed. The widget's Messages
+   * tab marks them closed, and Home stops offering them as one to continue,
+   * so a new question starts a new conversation with the agent. The visitor
+   * can still open a closed one and write in it.
+   */
+  closed?(conversationIds: string[]): Promise<string[]>;
   playbook?(): Promise<string>;
+
+  /**
+   * The visitor reacts to a person's reply with an emoji, or takes the
+   * reaction back when they already reacted with it. HelpWell checks the
+   * visitor owns the conversation and that `emoji` is a single emoji before
+   * calling. Returns the message's reactions after the change. Implementing
+   * it switches on reactions in the widget.
+   */
+  react?(
+    conversationId: string,
+    contactId: string,
+    messageId: string,
+    emoji: string,
+  ): Promise<SupportReaction[]>;
 
   /**
    * Visitor attachments. Both members together switch on the paperclip,
@@ -254,9 +384,29 @@ export interface SupportExtension {
     file: { name: string; type: string; bytes: Uint8Array },
   ): Promise<SupportAttachment>;
 
-  /** The visitor started or stopped typing. The widget sends at most one call every 3 seconds. */
-  typing?(conversationId: string, contactId: string, isTyping: boolean): Promise<void>;
+  /**
+   * The visitor started or stopped typing. The widget sends at most one call
+   * every 3 seconds. With `typingPreview` on in `presence`, it sends up to four
+   * a second instead, with `draft`: the unsent text in the chat box so far.
+   */
+  typing?(
+    conversationId: string,
+    contactId: string,
+    isTyping: boolean,
+    draft?: string,
+  ): Promise<void>;
   presence?(conversationId: string): Promise<SupportPresence>;
+
+  /**
+   * The visitor opened a page, or left the one they had open. Already stored
+   * (repos/page-views.ts, read back with `visitorPages`); this is so a host
+   * showing the visitor beside a conversation can move it on live. Called in
+   * the visitor's request, so keep it quick. Errors are ignored.
+   */
+  pageViewed?(
+    contactId: string,
+    page: { url: string; title: string | null; at: Date; left: boolean },
+  ): Promise<void>;
 
   /**
    * The visitor left an email (and maybe a name) on this conversation through
@@ -295,6 +445,25 @@ export interface SupportExtension {
    * this can be a network call. An error or null means no overrides.
    */
   agentOverrides?(): Promise<AgentOverrides | null>;
+
+  /**
+   * How the team answered questions like this one before, for the AI to read
+   * beside the help center passages. Asked before every answer the AI gives,
+   * with the visitor's message, so keep it quick: an answer slower than the
+   * wrapper's ceiling, an error or an empty list means none. Each one must be
+   * a general question and answer with nothing personal in it, because the
+   * visitor reading the AI's answer is never the person it came from. At most
+   * `MAX_PAST_ANSWERS` are used.
+   */
+  pastAnswers?(query: string, context: PastAnswerContext): Promise<PastAnswer[]>;
+
+  /**
+   * Whether to record this visit, and how. Asked once per page the widget
+   * loads on, and again when a visitor with no grant starts a conversation or
+   * is identified (the extension may record only people it knows). Null, an
+   * error or a grant that is not well formed means the visit is not recorded.
+   */
+  recording?(context: RecordingContext): Promise<RecordingGrant | null>;
 
   /**
    * This install's published content and its engage catalog. Pushed soon

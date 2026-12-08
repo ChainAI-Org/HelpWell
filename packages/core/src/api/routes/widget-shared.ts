@@ -85,8 +85,12 @@ export function supportCapabilities(support: SupportExtension | undefined):
       uploads: UploadPolicy | null;
       typing: boolean;
       presence: boolean;
+      /** Visitors can react to a person's replies with an emoji. */
+      reactions: boolean;
       /** The widget asks `GET /proactive` for messages and engagements to show. */
       proactive: boolean;
+      /** The widget asks `GET /recording` whether to record the visit. */
+      recording: boolean;
     }
   | undefined {
   if (!support) return undefined;
@@ -95,6 +99,8 @@ export function supportCapabilities(support: SupportExtension | undefined):
     uploads: uploadPolicy(support),
     typing: typeof support.typing === 'function',
     presence: typeof support.presence === 'function',
+    reactions: typeof support.react === 'function',
     proactive: typeof support.proactive === 'function',
+    recording: typeof support.recording === 'function',
   };
 }

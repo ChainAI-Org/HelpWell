@@ -12,7 +12,8 @@
  * is. Neither is needed when the API serves the loader itself, on this site or
  * any other: the loader finds the API from its own address, host included.
  * `data-mode="forms"` is for a site that wants HelpWell's forms and no chat:
- * no launcher, no panel.
+ * no launcher, no panel. `data-app-version` names the host app's release, for
+ * a support service that records visits.
  */
 
 type Queue = [string, ...unknown[]][];
@@ -61,6 +62,8 @@ type Queue = [string, ...unknown[]][];
     open: data.open === 'true',
     theme: (data.theme as 'light' | 'dark' | 'system' | undefined) || undefined,
     mode: data.mode === 'forms' || data.launcher === 'false' ? 'forms' : undefined,
+    preview: data.preview === 'true' || undefined,
+    appVersion: data.appVersion?.trim().slice(0, 64) || undefined,
   };
   w.helpwell?.('init', options);
 
@@ -72,7 +75,12 @@ type Queue = [string, ...unknown[]][];
     own && /\/loader(\.min)?\.js$/.test(own.pathname)
       ? own.href.replace(/loader(\.min)?\.js(?=[?#]|$)/, 'widget.js')
       : null;
-  const src = data.src || sibling || `${apiUrl.replace(/\/+$/, '')}/assets/widget.js`;
+  // The API writes the bundle's version in here as it serves this file, so the bundle is asked
+  // for by a name that never holds anything else and can be cached for good.
+  const version = '__HELPWELL_WIDGET_VERSION__';
+  const pinned = (url: string) =>
+    version.startsWith('__') || url.includes('?') ? url : `${url}?v=${version}`;
+  const src = data.src || pinned(sibling || `${apiUrl.replace(/\/+$/, '')}/assets/widget.js`);
 
   const start = () => {
     // requestIdleCallback where it exists: the widget can wait for a gap.

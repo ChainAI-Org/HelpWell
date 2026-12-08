@@ -107,6 +107,16 @@ describe('mounting', () => {
     expect(document.querySelector('helpwell-widget')).toBeNull();
   });
 
+  it("shows on the dashboard's preview page whatever the display rules say", async () => {
+    widget.destroy();
+    document.body.textContent = '';
+    await mount(
+      { config: { widget: { displayRules: { include: ['/pricing'], exclude: ['/'] } } } as never },
+      { preview: true },
+    );
+    expect(document.querySelector('helpwell-widget')).not.toBeNull();
+  });
+
   it('stays silent when the API is unreachable, rather than breaking the page', async () => {
     widget.destroy();
     document.body.textContent = '';
@@ -136,6 +146,21 @@ describe('mounting', () => {
     expect(() => widget.go({ name: 'collection', collection: null as never })).not.toThrow();
     expect(() => widget.go({ name: 'collection', collection: undefined as never })).not.toThrow();
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a turned-down identify token', () => {
+  it('stays anonymous and tells the developer why in the console', async () => {
+    server = createFakeServer();
+    server.status('/identify', 401, {
+      error: { code: 'unauthorized', message: 'No.', details: { reason: 'signature' } },
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    widget = new Widget({ apiUrl: '/api/helpwell', fetch: server.fetch, token: 'stale' });
+    await widget.mount();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('current secret'));
+    await expect(widget.identify('stale')).rejects.toThrow();
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -358,6 +383,14 @@ describe('tabs', () => {
     expect($$('.tab').map((t) => t.textContent)).not.toContain('Updates');
   });
 
+  it('hides Updates and Roadmap when nothing is published behind them', async () => {
+    widget.destroy();
+    await mount({ config: { changelog: { hasEntries: false, hasRoadmap: false } } as never });
+    widget.open();
+    await flush();
+    expect($$('.tab').map((t) => t.textContent)).toEqual(['Home', 'Messages', 'Help']);
+  });
+
   it('marks the current tab selected', async () => {
     const help = $$('.tab').find((t) => t.textContent?.includes('Help'));
     help?.click();
@@ -435,6 +468,23 @@ describe('chat', () => {
           feedback: null,
           createdAt: '2026-03-01T00:00:00.000Z',
         },
+        // The agent's answers too, so one they saw is not emailed; never a local copy.
+        {
+          id: 'msg_mw8cjg9ibj10nqp920zl',
+          role: 'agent',
+          body: 'An AI answer.',
+          citations: [],
+          feedback: null,
+          createdAt: '2026-03-01T00:00:01.000Z',
+        },
+        {
+          id: 'local_1772323200000',
+          role: 'agent',
+          body: 'Still sending.',
+          citations: [],
+          feedback: null,
+          createdAt: '2026-03-01T00:00:02.000Z',
+        },
       ],
     });
     await flush(10);
@@ -443,12 +493,47 @@ describe('chat', () => {
     await flush(10);
     const receipts = server.calls.filter((call) => call.path === '/conversations/cnv_1/seen');
     expect(receipts).toHaveLength(1);
-    expect(receipts[0]?.body).toEqual({ messageIds: ['human_1'] });
+    expect(receipts[0]?.body).toEqual({ messageIds: ['human_1', 'msg_mw8cjg9ibj10nqp920zl'] });
     widget.store.set({ open: true });
     await flush(10);
     expect(server.calls.filter((call) => call.path === '/conversations/cnv_1/seen')).toHaveLength(
       1,
     );
+  });
+
+  it('shows a teammate’s photo beside their reply, and only a safe one', async () => {
+    widget.store.set({
+      conversationId: 'cnv_1',
+      messages: [
+        {
+          id: 'human_photo',
+          role: 'human',
+          authorName: 'Maya',
+          authorAvatarUrl: 'https://app.example.test/avatars/maya',
+          body: 'Maya here.',
+          citations: [],
+          feedback: null,
+          createdAt: '2026-03-01T00:00:00.000Z',
+        },
+        {
+          id: 'human_unsafe',
+          role: 'human',
+          authorName: 'Sam',
+          authorAvatarUrl: 'javascript:alert(1)',
+          body: 'Sam here.',
+          citations: [],
+          feedback: null,
+          createdAt: '2026-03-01T00:00:01.000Z',
+        },
+      ],
+    });
+    await flush(10);
+    const photos = $$('.agentAvatar--person img') as HTMLImageElement[];
+    expect(photos.map((img) => img.getAttribute('src'))).toEqual([
+      'https://app.example.test/avatars/maya',
+    ]);
+    expect(text('.panel')).toContain('Maya · Human support');
+    expect(text('.panel')).toContain('Sam here.');
   });
 
   it('disables send until something is typed', () => {
@@ -835,19 +920,18 @@ describe('help centre', () => {
     await flush(20);
   });
 
-  it('lists collections', () => {
-    expect($$('.card__title').map((c) => c.textContent)).toEqual(['Billing', 'Setup']);
+  it('lists collections as tiles with their own icon', () => {
+    expect($$('.kbTile__title').map((c) => c.textContent)).toEqual(['Billing', 'Setup']);
+    expect($$('.kbTile__icon svg')).toHaveLength(2);
   });
 
-  it('shows a collection description, and the article count when there is none', () => {
-    expect($$('.card__meta').map((c) => c.textContent)).toEqual([
-      'Invoices and receipts.',
-      '1 article',
-    ]);
+  it('shows a collection description when it has one, and always the article count', () => {
+    expect($$('.kbTile__desc').map((c) => c.textContent)).toEqual(['Invoices and receipts.']);
+    expect($$('.kbTile__count').map((c) => c.textContent)).toHaveLength(2);
   });
 
   it('titles the collection header with the name, not the folder id', async () => {
-    ($$('.card')[0] as HTMLElement).click();
+    ($$('.kbTile')[0] as HTMLElement).click();
     await flush(20);
     expect($('.panel__title')?.textContent).toBe('Billing');
   });

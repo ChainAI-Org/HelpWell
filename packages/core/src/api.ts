@@ -83,6 +83,13 @@ export {
   type PublicBase,
   publicBaseFor,
 } from './api/public-urls.js';
+export { cleanReactions, isSingleEmoji, WIDGET_REACTIONS } from './api/reactions.js';
+export {
+  cleanAppVersion,
+  cleanRecordingGrant,
+  MAX_APP_VERSION,
+  MAX_RECORDING_TOKEN,
+} from './api/recording.js';
 export {
   checkRemoteSupport,
   createRemoteSupportExtension,
@@ -106,6 +113,7 @@ export {
   type SupportSnapshot,
   type SupportSnapshotMessage,
   SupportUnavailableError,
+  snapshotSources,
   supportBaseUrl,
   supportSnapshot,
 } from './api/remote-extension.js';
@@ -162,6 +170,8 @@ export type {
   AgentToolName,
   ContentManifest,
   EngageCatalog,
+  PastAnswer,
+  PastAnswerContext,
   ProactiveBlock,
   ProactiveChatItem,
   ProactiveContext,
@@ -171,11 +181,20 @@ export type {
   ProactiveItem,
   ProactiveSender,
   ProactiveTrigger,
+  RecordingContext,
+  RecordingGrant,
   SupportAttachment,
   SupportExtension,
   SupportPresence,
+  SupportReaction,
   SupportThread,
   SupportThreadMessage,
+} from './api/support-extension.js';
+export {
+  cleanPastAnswers,
+  MAX_PAST_ANSWER_CHARS,
+  MAX_PAST_ANSWERS,
+  MAX_PAST_QUESTION_CHARS,
 } from './api/support-extension.js';
 export {
   MAX_RETRY_ATTEMPTS,

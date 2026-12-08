@@ -56,3 +56,21 @@ export function agentAvatar(
   }
   return holder;
 }
+
+/**
+ * A teammate's photo at `size` pixels, beside their reply, or null when the
+ * URL is missing or not http(s). Decorative: their name is said above it.
+ */
+export function personPhoto(url: string | null | undefined, size: number): HTMLElement | null {
+  const src = safeHttpUrl(url ?? null);
+  if (!src) return null;
+  return h(
+    'span',
+    {
+      class: 'agentAvatar agentAvatar--person',
+      'aria-hidden': 'true',
+      style: { width: `${size}px`, height: `${size}px` },
+    },
+    h('img', { src, alt: '', width: String(size), height: String(size) }),
+  );
+}

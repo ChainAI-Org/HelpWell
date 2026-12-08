@@ -22,6 +22,7 @@ import {
   mergedAttributes,
   setConsent,
 } from '../repos/contacts.js';
+import { adoptPageViews } from '../repos/page-views.js';
 
 export const VISITOR_COOKIE = 'hw_visitor';
 export const ADMIN_COOKIE = 'hw_admin';
@@ -66,22 +67,68 @@ export async function signIdentity(
     .sign(encoder.encode(secret));
 }
 
+/**
+ * Why a token was turned down, so the person wiring it up can fix the right
+ * thing: a stale secret (`signature`), a token cached past its `exp`
+ * (`expired`), or something that is not a signed token at all (`malformed`).
+ */
+export type IdentityRejection =
+  | 'no_secret'
+  | 'signature'
+  | 'expired'
+  | 'not_yet_valid'
+  | 'algorithm'
+  | 'no_subject'
+  | 'malformed';
+
+/** The rejection behind an error `verifyIdentity` threw, or null for any other error. */
+export function identityRejection(error: unknown): IdentityRejection | null {
+  if (!(error instanceof HelpWellError)) return null;
+  const reason = error.details?.reason;
+  return typeof reason === 'string' ? (reason as IdentityRejection) : null;
+}
+
+function rejectionOf(cause: unknown): IdentityRejection {
+  const code = (cause as { code?: unknown; claim?: unknown } | null)?.code;
+  switch (code) {
+    case 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED':
+      return 'signature';
+    case 'ERR_JWT_EXPIRED':
+      return 'expired';
+    case 'ERR_JOSE_ALG_NOT_ALLOWED':
+    case 'ERR_JOSE_NOT_SUPPORTED':
+      return 'algorithm';
+    case 'ERR_JWT_CLAIM_VALIDATION_FAILED':
+      return (cause as { claim?: unknown }).claim === 'nbf' ? 'not_yet_valid' : 'malformed';
+    default:
+      return 'malformed';
+  }
+}
+
 export async function verifyIdentity(token: string, secret: string): Promise<IdentifyClaims> {
   if (!secret) {
     throw new HelpWellError('not_configured', 'No identity secret is set.', {
       publicMessage: 'Sign-in is not set up.',
+      details: { reason: 'no_secret' },
     });
   }
+  let payload: Record<string, unknown>;
   try {
-    const { payload } = await jwtVerify(token, encoder.encode(secret), { algorithms: ['HS256'] });
-    if (!payload.sub) throw new Error('no subject');
-    return { ...(payload as Record<string, unknown>), id: String(payload.sub) } as IdentifyClaims;
+    ({ payload } = await jwtVerify(token, encoder.encode(secret), { algorithms: ['HS256'] }));
   } catch (cause) {
     throw new HelpWellError('unauthorized', 'Identity token is not valid', {
       publicMessage: 'We could not verify who you are.',
+      details: { reason: rejectionOf(cause) },
       cause,
     });
   }
+  if (payload.sub === undefined || payload.sub === null || payload.sub === '') {
+    throw new HelpWellError('unauthorized', 'Identity token has no subject', {
+      publicMessage: 'We could not verify who you are.',
+      details: { reason: 'no_subject' },
+    });
+  }
+  return { ...payload, id: String(payload.sub) } as IdentifyClaims;
 }
 
 export interface UpsertContactResult {
@@ -220,6 +267,8 @@ export async function upsertIdentifiedContact(
   if (existing[0]) {
     await update(existing[0].id);
     await finish(existing[0].id);
+    // What they browsed before signing in, in this browser, is theirs too.
+    if (options.visitorId) await adoptAnonymousPages(db, options.visitorId, existing[0].id);
     return { contactId: existing[0].id, created: false };
   }
 
@@ -253,7 +302,18 @@ export async function upsertIdentifiedContact(
     updatedAt: now,
   });
   await finish(id);
+  if (options.visitorId) await adoptAnonymousPages(db, options.visitorId, id);
   return { contactId: id, created: true };
+}
+
+/** Only an anonymous visitor's pages move: a signed-in person's never become someone else's. */
+async function adoptAnonymousPages(db: Db, visitorId: string, contactId: string): Promise<void> {
+  const visitor = await db
+    .select({ identified: contacts.identified })
+    .from(contacts)
+    .where(sql`id = ${visitorId}`)
+    .limit(1);
+  if (visitor[0] && !visitor[0].identified) await adoptPageViews(db, visitorId, contactId);
 }
 
 /** Get or create the anonymous visitor behind a cookie. */

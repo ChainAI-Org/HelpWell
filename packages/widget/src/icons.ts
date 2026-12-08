@@ -52,6 +52,9 @@ export const icons = {
   arrowUp: icon('<path d="M12 19V5"/><path d="m6 11 6-6 6 6"/>'),
   arrowDown: icon('<path d="M12 5v14"/><path d="m6 13 6 6 6-6"/>'),
   plus: icon('<path d="M12 5v14M5 12h14"/>'),
+  reaction: icon(
+    '<path d="M20.9 11.2A9 9 0 1 1 12.8 3"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/><path d="M19 2.5v5M16.5 5h5"/>',
+  ),
   inbox: icon(
     '<path d="M3.5 13h4l1.5 3h6l1.5-3h4"/><path d="M5.6 5h12.8l2.1 8v5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5v-5Z"/>',
   ),

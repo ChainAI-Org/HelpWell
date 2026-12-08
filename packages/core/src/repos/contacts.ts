@@ -35,6 +35,7 @@ import { type FieldSource, recordFields } from '../fields/index.js';
 import { eraseFormData } from '../forms/erase.js';
 import { idPrefix, newId } from '../ids.js';
 import { type EventCount, eventCounts } from './events.js';
+import { deletePageViews } from './page-views.js';
 
 export const CONTACT_SOURCES: readonly ContactSource[] = [
   'widget',
@@ -1038,6 +1039,7 @@ export async function deleteContact(db: Db, id: string): Promise<boolean> {
   await db.delete(changelogReads).where(sql`contact_id = ${id}`);
   await db.delete(surveyResponses).where(sql`contact_id = ${id}`);
   await db.delete(events).where(sql`contact_id = ${id}`);
+  await deletePageViews(db, id);
   await db.delete(contactTags).where(sql`contact_id = ${id}`);
   await db.execute(sql`DELETE FROM helpwell.roadmap_votes WHERE contact_id = ${id}`);
   await db.execute(sql`DELETE FROM helpwell.engage_impressions WHERE contact_id = ${id}`);

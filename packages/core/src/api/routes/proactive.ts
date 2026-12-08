@@ -243,13 +243,13 @@ function notShown(id: string): HelpWellError {
  * The widget's browser id when it sent a well-formed one; otherwise the
  * contact id, or a fresh random id for a visitor with neither.
  */
-function anonymousIdFrom(raw: unknown, contactId: string | null): string {
+export function anonymousIdFrom(raw: unknown, contactId: string | null): string {
   if (typeof raw === 'string' && ANONYMOUS_ID.test(raw)) return raw;
   return contactId ?? `anon_${crypto.randomUUID().replace(/-/g, '')}`;
 }
 
 /** A path on the host's site, with its query; `/` when it is anything else. */
-function pathFrom(raw: string | null): string {
+export function pathFrom(raw: string | null): string {
   const value = (raw ?? '').trim();
   if (!value.startsWith('/') || value.startsWith('//')) return '/';
   // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
@@ -260,7 +260,7 @@ function now(context: RequestContext): Date {
   return context.config.now?.() ?? new Date();
 }
 
-async function enforce(
+export async function enforce(
   context: RequestContext,
   bucket: string,
   limit: number,
@@ -275,7 +275,7 @@ async function enforce(
   }
 }
 
-function setVisitorCookie(context: RequestContext, contactId: string): void {
+export function setVisitorCookie(context: RequestContext, contactId: string): void {
   const kept = context.cookies.filter((c) => !c.startsWith(`${VISITOR_COOKIE}=`));
   context.cookies.length = 0;
   let secure = true;

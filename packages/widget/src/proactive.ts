@@ -30,6 +30,7 @@
  * request means nothing to show.
  */
 
+import { type AlertSound, isAlertSound, playAlertSound } from '@helpwell/ui';
 import type { Api } from './api.js';
 import { h, replace, svg } from './dom.js';
 import { trigger as normalizeTrigger } from './engage/normalize.js';
@@ -70,6 +71,10 @@ export interface ProactiveChat {
   display: 'bubble' | 'messenger';
   /** When it appears: whichever fires first. */
   triggers: Trigger[];
+  /** The reply box's placeholder; "Reply to <sender>…" without one. */
+  placeholder: string | null;
+  /** A short sound it plays as it appears. */
+  sound: AlertSound | null;
 }
 
 export interface ProactiveEngagement {
@@ -100,6 +105,12 @@ export interface Proactive {
   refresh(): void;
   /** `helpwell('track', name)`: fire chat triggers waiting for that event. */
   event(name: string): void;
+  /**
+   * A new chat is starting while a teammate's message waits by the launcher: start it from that
+   * message instead, so the first words answer it and reach the person who sent it (the AI stays
+   * out of it). The newest one wins. False when there is none, and nothing changes.
+   */
+  startFromWaiting(): boolean;
   destroy(): void;
 }
 
@@ -167,6 +178,11 @@ export function parseProactiveItems(raw: unknown): (ProactiveChat | ProactiveEng
       replyable: entry.replyable === true,
       display: entry.display === 'messenger' ? 'messenger' : 'bubble',
       triggers: triggers.length > 0 ? triggers : [{ type: 'load' }],
+      placeholder:
+        typeof entry.placeholder === 'string' && entry.placeholder.trim()
+          ? entry.placeholder.trim().slice(0, 80)
+          : null,
+      sound: isAlertSound(entry.sound) ? entry.sound : null,
     });
   }
   return out;
@@ -236,6 +252,9 @@ export function openerMessage(item: ProactiveChat, fields: Fields = {}): ChatMes
     id: `proactive_${item.id}`,
     role: item.sender.isAgent ? 'agent' : 'human',
     authorName: item.sender.isAgent ? null : item.sender.name,
+    ...(item.sender.isAgent || !item.sender.avatarUrl
+      ? {}
+      : { authorAvatarUrl: item.sender.avatarUrl }),
     body: fillText(markdown, plain).replace(/\{\{[^{}]*\}\}/g, ''),
     citations: [],
     feedback: null,
@@ -387,9 +406,7 @@ export function mountProactive(host: ProactiveHost): Proactive {
       fields,
     );
     if (markdown) {
-      const drawn = renderRich(markdown, {
-        inlineVideo: store.state.config?.widget.media?.inlineVideo === true,
-      });
+      const drawn = renderRich(markdown);
       // The visitor's own details, as text: never Markdown.
       if (values.length > 0) fillTokens(drawn, values);
       body.appendChild(drawn);
@@ -423,7 +440,7 @@ export function mountProactive(host: ProactiveHost): Proactive {
       const input = h('input', {
         type: 'text',
         maxlength: '2000',
-        placeholder: `Reply to ${item.sender.name}…`,
+        placeholder: item.placeholder ?? `Reply to ${item.sender.name}…`,
         'aria-label': `Reply to ${item.sender.name}`,
       });
       const send = h('button', {
@@ -487,10 +504,12 @@ export function mountProactive(host: ProactiveHost): Proactive {
     if (item.display === 'messenger' && !store.state.open) {
       seen.add(item.id);
       report(item.id, 'seen');
+      playAlertSound(item.sound);
       startChat(item);
       return;
     }
     if (bubbles.size >= MAX_BUBBLES) return;
+    playAlertSound(item.sound);
     bubbles.set(item.id, { item, el: draw(item) });
     replace(stack, ...[...bubbles.values()].map((b) => b.el));
     sync();
@@ -603,6 +622,16 @@ export function mountProactive(host: ProactiveHost): Proactive {
     },
     event(name) {
       if (!stopped && name) events.emit(name);
+    },
+    startFromWaiting() {
+      if (stopped) return false;
+      const waiting = [...bubbles.values()]
+        .map((b) => b.item)
+        .filter((item) => item.replyable && !item.sender.isAgent)
+        .at(-1);
+      if (!waiting) return false;
+      openChat(waiting);
+      return true;
     },
     destroy() {
       stopped = true;

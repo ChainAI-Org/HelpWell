@@ -172,14 +172,17 @@ Every call to an extension, in-process or remote, goes through the same wrapper 
 | `presence` | Nobody is typing, and there is no notice. |
 | `typing`, `contactCaptured`, `proactiveEvent`, `contentSync`, `catalog` | Ignored. The next content push carries everything again. |
 | `agentOverrides` | No overrides: the AI answers with the install's own tools and instructions. |
+| `pastAnswers` | No past answers for this message. Its ceiling is 3 seconds, because the AI waits for it. |
 | `proactive` | Nothing is shown. |
+| `recording` | The visit is not recorded. |
 | `handoff` | The visitor is told the team could not be reached and that the assistant can keep helping. |
 | `upload` | The visitor is told the file could not be stored. |
+| `react` | The visitor's reaction is undone and they are told it did not save. |
 
 Two kinds of error pass through unchanged:
 
 - An **ownership refusal** (a `HelpWellError` with code `forbidden`) is always a 403. It means "this is not your conversation", and hiding it would let a visitor believe a message landed.
-- A **deliberate refusal** from `handoff` or `upload` (any 4xx `HelpWellError`) reaches the visitor with its own message.
+- A **deliberate refusal** from `handoff`, `upload` or `react` (any 4xx `HelpWellError`) reaches the visitor with its own message.
 
 Every call also has a ceiling: 15 seconds, or 30 for a handoff or an upload. A remote extension's own timeouts are shorter.
 
@@ -214,7 +217,7 @@ Content-Type: application/json
 | Status | Meaning | What the client does |
 | --- | --- | --- |
 | `2xx` | Answered. The body is a JSON object with `handled`. | Acts on it. A 2xx whose body is not JSON counts as a failure. |
-| `4xx` (not `429`) | Refused: a wrong token, a malformed body, an unknown action. Body: `{ "error": { "code", "message" } }`. | Logs it, at most once a minute per action, and does not retry or count it towards the circuit breaker. A `404` on any action a service may not have (`proactive`, `proactive-event`, `typing`, `presence`, `upload`, `form-submitted`, `agent-overrides`, `content-sync`) means "not supported here": the client stops asking for ten minutes, and stops offering attachments while `upload` is missing. |
+| `4xx` (not `429`) | Refused: a wrong token, a malformed body, an unknown action. Body: `{ "error": { "code", "message" } }`. | Logs it, at most once a minute per action, and does not retry or count it towards the circuit breaker. A `404` on any action a service may not have (`proactive`, `proactive-event`, `recording`, `typing`, `presence`, `upload`, `form-submitted`, `agent-overrides`, `past-answers`, `content-sync`, `closed`) means "not supported here": the client stops asking for ten minutes, and stops offering attachments while `upload` is missing. |
 | `429` | Over the service's request limit. `Retry-After` says for how long, in seconds or as an HTTP date. | Pauses every call to the service until then (at most five minutes; a minute when there is no usable `Retry-After`), and fails open meanwhile exactly as for an outage: nothing is sent, queued work waits in the queue at no cost, and reads carry on without the service. One log line per pause. It does not count towards the circuit breaker. |
 | `5xx` | Unavailable. | Fails open, counts a failure, and retries later where the table above says so. |
 
@@ -293,7 +296,13 @@ Body `{ "sourceId": "…" }`. Answer:
   - Other kinds are dropped.
   - An AI answer shows under its `source_id`, so the visitor's feedback reaches HelpWell's own message.
   - `attachments` with an `https` URL are passed through.
+  - `reactions`, `[{ "emoji": "👍", "count": 2, "mine": false }]`, are drawn under the message. `mine` means the visitor reacted with it. Send counts, never who on the team reacted.
 - **`handled: false`** means the widget shows HelpWell's own transcript.
+- **`ticket.status`** `closed` (or `resolved`) means the team closed it. The widget still shows it, and the visitor can write in it, but Home stops offering it as the conversation to continue.
+
+### `closed`: which conversations the team closed
+
+Body `{ "sourceIds": ["…"] }`: up to 50 of the visitor's conversations, for the widget's Messages tab. Answer `{ "handled": true, "sourceIds": ["…"] }` with the ones the team closed; the tab labels them Closed. Ids not asked about are ignored. A `404` or any failure leaves the tab as it was.
 
 ### `handoff`: the visitor asks for a person
 
@@ -305,6 +314,12 @@ Body `{ "sourceId": "…" }`, always after a `sync`.
 ### `seen`: read receipts
 
 Body `{ "sourceId": "…", "messageIds": ["…"] }`: 1 to 100 ids of `human` messages the visitor has seen.
+
+### `react`: the visitor reacts to a reply
+
+Body `{ "sourceId": "…", "messageId": "…", "emoji": "👍" }`. `messageId` is a `human` message's `id` from `thread`, and `emoji` is one emoji. The visitor already reacted with it: take the reaction back.
+
+Answer `{ "handled": true, "reactions": [ … ] }` with the message's reactions after the change, in the `thread` shape. Anything else shows the visitor "That reaction did not save".
 
 ### `playbook`: approved guidance for the AI
 
@@ -339,13 +354,23 @@ Body `{}`. Answer `{ "handled": true, "text": "…" }`, up to 40,000 characters.
 
 `event` is `seen`, `clicked` or `dismissed`. Each is sent once per item and visitor.
 
+### `recording`: whether to record this visit
+
+Body: the `proactive` body without `utm`, plus `"appVersion": "2.4.1"` when the page's widget tag set `data-app-version`. Asked once per page the widget loads on, and again when a visitor with no recording starts a conversation or is identified.
+
+Answer `{ "handled": true, "recording": { "scriptUrl": "https://…/recorder.js", "endpoint": "https://…/ingest", "token": "…" } }` to record, or `{ "handled": false }` not to. Both URLs are https, or a path on the service's origin. The token is up to 4,000 printable characters with no spaces.
+
+The widget loads `scriptUrl` once, then calls `window.HelpWellRecorder.start({ endpoint, token, appVersion })`, `page()` when a single-page app changes route, and `stop()` when the widget is removed. The script sends what it records straight to `endpoint`: nothing passes through the open-source install, which records nothing and stores nothing. A recorder must never record password fields or card details. The widget asks only when `/config` says `support.recording: true`, never in a dashboard preview, and with `data-launcher="false"` too.
+
 ### `typing`: the visitor is typing
 
 Body `{ "sourceId": "…", "typing": true }`, at most one every three seconds, then `false` when they stop. Answer `{ "handled": true }`. Nothing is queued: typing that could not be delivered is not shown.
 
+When the service's `presence` answers `"typingPreview": true`, the widget instead sends up to four a second with `"draft": "…"`: the unsent text in the chat box so far, up to 2,000 characters, with card numbers blanked out. Only the chat box is ever sent. `"typing": false, "draft": ""` means the box was emptied or the message was sent.
+
 ### `presence`: what the widget shows under the conversation
 
-Body `{ "sourceId": "…" }`. Answer `{ "handled": true, "presence": { "typing": { "name": "Maya" } | null, "seenUpTo": "…", "notice": { "text": "…", "askEmail": true } } }`. The widget asks every few seconds while it is open. Anything the client cannot read, or `handled: false`, is nobody typing and no notice.
+Body `{ "sourceId": "…" }`. Answer `{ "handled": true, "presence": { "typing": { "name": "Maya" } | null, "seenUpTo": "…", "notice": { "text": "…", "askEmail": true }, "typingPreview": true } }`. `typingPreview` asks for the visitor's unsent text with `typing`; leave it out unless the service shows it to the team. The widget asks every few seconds while it is open. Anything the client cannot read, or `handled: false`, is nobody typing and no notice.
 
 ### `upload`: a file the visitor attached
 
@@ -378,6 +403,21 @@ Body `{}`. Answer:
 - **`instructions`** (up to 8,000 characters) are added after the install's own instructions.
 - **`name`** (one line, up to 60 characters) replaces the agent's name from Settings: in the widget's config, in the agent's instructions, and on a help centre's "Ask" buttons when it is given the same overrides. Without it the name in Settings stays.
 - Asked before the AI answers and for the widget's config, and reused for a minute. Any failure means no overrides.
+
+### `past-answers`: how the team answered before
+
+Body `{ "query": "Can I export invoices for one client?", "sourceId": "conv_…" }`: the visitor's message and the conversation asking. Answer:
+
+```json
+{ "handled": true, "answers": [{ "question": "How do I export invoices for a single client?", "answer": "Open Billing, filter by client, then choose Export CSV.", "strength": 0.82 }] }
+```
+
+- Asked before every AI answer except small talk, with a 2.5 second timeout. Any failure, or `handled: false`, means none.
+- The AI reads at most three, beside the help center passages, as earlier answers from the team: it never cites them, never says someone else asked, and never takes a detail in them as true of the person it is talking to. The help center wins when they disagree.
+- Each answer must be general, with nothing personal in it: the visitor reading the AI's reply is never the person it came from. Leave out the asking conversation's own.
+- `question` is cut at 500 characters and `answer` at 2,000.
+- An optional `strength`, 0 to 1, says how closely each matched (0.5 when left out). The AI marks the ones it used, and an answer that used one counts that strength toward its confidence score.
+- Whatever an answer says, HelpWell checks every reply in code before the visitor sees it: a reply that says a refund, credit, cancellation or other account change was or will be made is replaced and the conversation left for the team, and email addresses or phone numbers the agent was not given are taken out.
 
 ### `content-sync`: what this install has published
 
@@ -501,6 +541,8 @@ Implement `SupportExtension` from `@helpwell/core/api`.
 - **Required members:** `handleMessage`, `afterReply`, `handoff` and `thread`.
 - **Optional members:** everything else. Each one switches on the matching feature and is absent otherwise:
   - `markSeen`, `playbook`, `typing` and `presence`;
+  - `closed`, which returns the ids, of those given, that the team closed: the widget labels them in Messages and leaves them off Home;
+  - `react`, which lets visitors react to a person's replies with an emoji, with `reactions` on the thread's messages;
   - `uploads` with `upload`;
   - `contactCaptured`;
   - `proactive` and `proactiveEvent`;

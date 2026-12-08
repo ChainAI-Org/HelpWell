@@ -44,12 +44,15 @@ import { conversationOwner } from '../repos/conversations.js';
 import type { SetupPromptSpec } from '../setup-prompt.js';
 import { cleanAgentOverrides } from './agent-overrides.js';
 import { consoleSupportLogger, type SupportLogger } from './fail-open.js';
-import type {
-  SupportAttachment,
-  SupportExtension,
-  SupportPresence,
-  SupportThread,
-  SupportThreadMessage,
+import { cleanReactions } from './reactions.js';
+import { cleanRecordingGrant } from './recording.js';
+import {
+  cleanPastAnswers,
+  type SupportAttachment,
+  type SupportExtension,
+  type SupportPresence,
+  type SupportThread,
+  type SupportThreadMessage,
 } from './support-extension.js';
 
 /** The environment variables the handler reads when no `support` is passed. */
@@ -71,11 +74,16 @@ export interface RemoteSupportTimeouts {
   message?: number;
   thread?: number;
   seen?: number;
+  react?: number;
   playbook?: number;
   proactive?: number;
+  /** `recording`: whether to record a visit. */
+  recording?: number;
   typing?: number;
   presence?: number;
   agentOverrides?: number;
+  /** The team's past answers, asked before every AI answer. Default 2,500 ms. */
+  pastAnswers?: number;
   /** Mirroring a conversation. Default 10,000 ms. */
   sync?: number;
   handoff?: number;
@@ -195,11 +203,14 @@ const DEFAULT_TIMEOUTS: Required<RemoteSupportTimeouts> = {
   message: 5_000,
   thread: 5_000,
   seen: 5_000,
+  react: 5_000,
   playbook: 5_000,
   proactive: 5_000,
+  recording: 3_000,
   typing: 5_000,
   presence: 5_000,
   agentOverrides: 5_000,
+  pastAnswers: 2_500,
   sync: 10_000,
   handoff: 10_000,
   formSubmitted: 10_000,
@@ -438,10 +449,11 @@ export async function supportSnapshot(
     model: string | null;
     confidence: number | null;
     confidence_reason: string | null;
+    sources: unknown;
     created_at: string | Date;
   }>(
     await db.execute(sql`
-      SELECT id, role, body, citations, feedback, model, confidence, confidence_reason, created_at
+      SELECT id, role, body, citations, feedback, model, confidence, confidence_reason, sources, created_at
       FROM helpwell.messages
       WHERE conversation_id = ${conversationId}
       ORDER BY created_at DESC, id DESC
@@ -464,6 +476,8 @@ export async function supportSnapshot(
         // The opening message of a proactive conversation, which the service
         // may already hold as its own: this is how it tells the two apart.
         ...(row.model === PROACTIVE_MODEL ? { proactive: true } : {}),
+        // What shaped an AI answer: the articles and past answers it was given, and which it used.
+        ...(kind === 'ai' ? { sources: snapshotSources(row.sources) } : {}),
       },
       ...(kind === 'ai' && confidence !== null && Number.isFinite(confidence)
         ? {
@@ -821,6 +835,22 @@ export function createRemoteSupportExtension(
       }
     },
 
+    async react(conversationId, contactId, messageId, emoji) {
+      await owned(conversationId, contactId);
+      const result = await request(
+        'react',
+        { sourceId: conversationId, messageId, emoji },
+        timeouts.react,
+      );
+      if (result.handled !== true)
+        throw new SupportRefusedError(
+          `The remote support extension did not take the reaction (${String(result.reason ?? 'no reason')}).`,
+          409,
+          typeof result.reason === 'string' ? result.reason : undefined,
+        );
+      return cleanReactions(result.reactions);
+    },
+
     async thread(conversationId) {
       let result: Record<string, unknown>;
       try {
@@ -835,6 +865,17 @@ export function createRemoteSupportExtension(
       const ticket = isRecord(result.ticket) ? result.ticket : null;
       if (result.handled !== true || !ticket || !Array.isArray(result.messages)) return null;
       return threadFrom(db, conversationId, ticket, result.messages);
+    },
+
+    async closed(conversationIds) {
+      const result = await optional(
+        'closed',
+        { sourceIds: conversationIds.slice(0, 50) },
+        timeouts.thread,
+      );
+      const ids = Array.isArray(result?.sourceIds) ? result.sourceIds : [];
+      const asked = new Set(conversationIds);
+      return ids.filter((id): id is string => typeof id === 'string' && asked.has(id));
     },
 
     async playbook() {
@@ -885,6 +926,26 @@ export function createRemoteSupportExtension(
       return result.items as never[];
     },
 
+    async recording(context) {
+      const result = await optional(
+        'recording',
+        {
+          contactSourceId: context.contactId,
+          anonymousId: context.anonymousId,
+          path: context.path,
+          identified: context.identified,
+          ...(context.device ? { device: context.device } : {}),
+          ...(context.referrer ? { referrer: context.referrer.slice(0, 2000) } : {}),
+          ...(context.locale ? { locale: context.locale.slice(0, 35) } : {}),
+          ...(context.appVersion ? { appVersion: context.appVersion } : {}),
+        },
+        timeouts.recording,
+      );
+      if (result?.handled !== true) return null;
+      // Checked by the route that hands it to the widget (api/recording.ts).
+      return cleanRecordingGrant(result.recording);
+    },
+
     async proactiveEvent(id, event, context) {
       await optional(
         'proactive-event',
@@ -895,10 +956,18 @@ export function createRemoteSupportExtension(
 
     /* ------------------------------------------------ live human support */
 
-    async typing(conversationId, contactId, isTyping) {
+    async typing(conversationId, contactId, isTyping, draft) {
       await owned(conversationId, contactId);
       // Nothing is queued: typing that could not be delivered is simply not shown.
-      await optional('typing', { sourceId: conversationId, typing: isTyping }, timeouts.typing);
+      await optional(
+        'typing',
+        {
+          sourceId: conversationId,
+          typing: isTyping,
+          ...(typeof draft === 'string' ? { draft } : {}),
+        },
+        timeouts.typing,
+      );
     },
 
     async presence(conversationId) {
@@ -966,12 +1035,26 @@ export function createRemoteSupportExtension(
       return cleanAgentOverrides(result);
     },
 
+    async pastAnswers(query, context) {
+      // Only the question and which conversation asks: the service knows the
+      // conversation by its mirror, and needs nothing else to search.
+      const result = await optional(
+        'past-answers',
+        { query: query.slice(0, 2000), sourceId: context.conversationId },
+        timeouts.pastAnswers,
+      );
+      return result?.handled === true ? cleanPastAnswers(result.answers) : [];
+    },
+
     async contentSync(manifest) {
       await optional('content-sync', manifest, timeouts.contentSync);
     },
   };
   return extension;
 }
+
+/** A sound's name: the widget plays only the ones it knows. */
+const SOUND_NAME = /^[a-z]{1,20}$/;
 
 /** The service's `presence`, as the widget can show it. Anything else is nobody typing. */
 function presenceFrom(value: unknown): SupportPresence {
@@ -990,6 +1073,10 @@ function presenceFrom(value: unknown): SupportPresence {
       ...(value.notice.askEmail === true ? { askEmail: true } : {}),
     };
   }
+  if (value.typingPreview === true) out.typingPreview = true;
+  if (typeof value.replySound === 'string' && SOUND_NAME.test(value.replySound)) {
+    out.replySound = value.replySound;
+  }
   return out;
 }
 
@@ -998,6 +1085,16 @@ function uploadRefused(message: string): HelpWellError {
   return new HelpWellError('bad_request', message.slice(0, 300), {
     publicMessage: message.slice(0, 300),
   });
+}
+
+/** A teammate's photo from the service: an https URL of sensible length, or nothing. */
+function photoUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 500) return null;
+  try {
+    return new URL(value).protocol === 'https:' ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The service's transcript as the widget draws it. AI answers keep HelpWell's id, so feedback works. */
@@ -1030,6 +1127,7 @@ async function threadFrom(
     if (!id) continue;
     const created = new Date(String(entry.created_at ?? ''));
     const attachments = attachmentsOf(entry.attachments);
+    const reactions = cleanReactions(entry.reactions);
     messages.push({
       id,
       role: kind === 'ai' ? 'agent' : kind,
@@ -1040,7 +1138,11 @@ async function threadFrom(
         ? new Date(0).toISOString()
         : created.toISOString(),
       authorName: typeof entry.author_name === 'string' ? entry.author_name.slice(0, 120) : null,
+      ...(kind === 'human' && photoUrl(entry.author_avatar_url)
+        ? { authorAvatarUrl: photoUrl(entry.author_avatar_url) }
+        : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
+      ...(reactions.length > 0 ? { reactions } : {}),
     });
   }
 
@@ -1203,4 +1305,30 @@ export function remoteSupportPromptSpec(options: RemoteSupportPromptOptions = {}
       'In the widget, ask a question and choose "Talk to a person": the conversation reaches the support service.',
     ],
   };
+}
+
+/** An answer's sources as a mirror carries them: the fields a review shows, at most 20. */
+export function snapshotSources(value: unknown): Record<string, unknown>[] {
+  const list = typeof value === 'string' ? safeJson(value) : value;
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((s): s is Record<string, unknown> => Boolean(s) && typeof s === 'object')
+    .slice(0, 20)
+    .map((s) => ({
+      kind: s.kind === 'past' ? 'past' : 'article',
+      slug: typeof s.slug === 'string' ? s.slug.slice(0, 300) : '',
+      title: typeof s.title === 'string' ? s.title.slice(0, 500) : '',
+      similarity: typeof s.similarity === 'number' ? s.similarity : null,
+      cited: s.cited === true,
+      ...(s.inferred === true ? { inferred: true } : {}),
+      ...(typeof s.pastId === 'string' ? { pastId: s.pastId.slice(0, 200) } : {}),
+    }));
+}
+
+function safeJson(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
 }

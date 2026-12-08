@@ -33,6 +33,10 @@ helpwell('destroy');
 
 `reset` forgets the visitor on the server (`POST /visitor/reset`) and clears the conversation and identity in the widget, so the next person at a shared computer starts clean rather than in someone else's thread.
 
+### Where the visitor is
+
+The widget tells your HelpWell API which page a visitor is on (`POST /pages`), including route changes in a single-page app, and refreshes it once a minute while the tab is in front of them. That is what lets your team, and the AI agent, see where someone is and what they looked at earlier in the visit. Only the address and the page title are sent, never the fragment, and the server drops query parameters that look like secrets (`token`, `code`, `password` and the like). Someone who only browses is never recorded: pages are kept once HelpWell knows the visitor (they chatted, signed in or filled in a form), and the pages this tab saw before that are sent then.
+
 ### An API on another site
 
 The visitor is normally a cookie the API sets. When the API is on another origin than the page (a hosted API, say, with the widget on your own domain), browsers such as Safari block or partition that cookie, so the widget carries the visitor in an `X-HelpWell-Visitor` header instead. It keeps the signed token the API answers with in `localStorage`, under the API's address, sends it on every call, and forgets it on `reset` or when the API says to. Nothing changes on the same origin: the cookie alone does the job there. The API must list your site in `corsOrigins`, and the tag loads the loader from the API's full address; it needs no `data-api`. `new Api({ baseUrl, visitorToken })` forces it either way.
@@ -41,7 +45,17 @@ One event lands on `window`: `helpwell:ready`, once the widget has mounted, with
 
 ## Home
 
-The words at the top of Home are `widget.greeting`. Left empty, the widget says "Hi there" (or "Hi Ada" for a visitor your app identified by first name) over "How can we help with {product}?". Set `title` and `subtitle` to say something else. `{{ product.name }}` is your product's name, and `{{ contact.first_name }}` is the visitor's first name, or "there" when your app has not said; `{{ contact.first_name | default: "friend" }}` picks another word. Only these two are filled in; anything else in braces is shown as written. The original `{product}` and `{first_name}` keep working.
+The words at the top of Home are `widget.greeting`. Left empty, the widget says "Hello from {product}" (or "Hello Ada" for a visitor your app identified by first name) over "How can we help?". Set `title` and `subtitle` to say something else. `{{ product.name }}` is your product's name, and `{{ contact.first_name }}` is the visitor's first name, or "there" when your app has not said; `{{ contact.first_name | default: "friend" }}` picks another word. Only these two are filled in; anything else in braces is shown as written. The original `{product}` and `{first_name}` keep working.
+
+Home is built from blocks (`widget.home.blocks`). Two are yours to fill: `embed` shows any https page in a sandboxed frame (`url`, `height`), and `custom` is drawn by your own code. Register a renderer under the block's `name`, and the widget draws whatever element it returns, with the block (and its `data` string) passed in:
+
+```js
+helpwell('registerHomeBlock', 'pricing-promo', (block) => {
+  const el = document.createElement('div');
+  el.textContent = block.data;
+  return el;
+});
+```
 
 ```json
 {

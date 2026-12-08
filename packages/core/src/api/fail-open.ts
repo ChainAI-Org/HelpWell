@@ -11,13 +11,18 @@
  *   markSeen        queued and replayed later
  *   formSubmitted   queued and replayed later
  *   thread          HelpWell shows its own transcript
+ *   closed          none closed, as far as the Messages tab knows
  *   playbook        no extra guidance for this answer
  *   presence        nobody typing, nothing to say
- *   typing, contactCaptured, proactiveEvent, contentSync, catalog
+ *   typing, pageViewed, contactCaptured, proactiveEvent, contentSync,
+ *   catalog
  *                   ignored
  *   agentOverrides  no overrides; any answer is reused for a minute
+ *   pastAnswers     none for this answer, after at most 3 seconds
  *   proactive       nothing to show
- *   handoff, upload a friendly error the widget can show; a deliberate
+ *   recording       the visit is not recorded
+ *   handoff, upload, react
+ *                   a friendly error the widget can show; a deliberate
  *                   refusal the extension made (a 4xx HelpWellError) passes
  *                   through with its own message
  *
@@ -34,7 +39,14 @@
 import type { Db } from '../db/client.js';
 import { HelpWellError, isHelpWellError } from '../errors.js';
 import { AGENT_OVERRIDES_TTL_MS, cleanAgentOverrides } from './agent-overrides.js';
-import type { AgentOverrides, SupportExtension, SupportPresence } from './support-extension.js';
+import { cleanReactions } from './reactions.js';
+import { cleanRecordingGrant } from './recording.js';
+import {
+  type AgentOverrides,
+  cleanPastAnswers,
+  type SupportExtension,
+  type SupportPresence,
+} from './support-extension.js';
 import {
   claimDueRetries,
   completeRetry,
@@ -86,8 +98,11 @@ export interface FailOpenSupport extends SupportExtension {
 export const HANDOFF_UNAVAILABLE =
   "We couldn't reach the team just now. The assistant can keep helping, or try again in a minute.";
 const UPLOAD_UNAVAILABLE = 'The file could not be stored. Try again.';
+const REACT_UNAVAILABLE = 'That reaction did not save. Try again.';
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+/** The ceiling on `pastAnswers`, which every AI answer waits for. */
+const PAST_ANSWERS_MS = 3_000;
 /** A handoff mirrors the conversation first, and an upload carries a file. */
 const SLOW_TIMEOUT_MS = 30_000;
 /** How often a success may start a drain, and how often an idle queue is looked at again. */
@@ -428,11 +443,35 @@ export function failOpenSupport(
     };
   }
 
+  if (inner.react) {
+    const react = inner.react.bind(inner);
+    wrapped.react = async (conversationId, contactId, messageId, emoji) => {
+      try {
+        const reactions = await call('react', () =>
+          react(conversationId, contactId, messageId, emoji),
+        );
+        return cleanReactions(reactions);
+      } catch (error) {
+        if (isOwnershipError(error)) throw ownershipError();
+        if (isDeliberateRefusal(error)) throw error;
+        report('react', error);
+        throw new HelpWellError('upstream_failed', 'Support extension reaction failed', {
+          publicMessage: REACT_UNAVAILABLE,
+          cause: error,
+        });
+      }
+    };
+  }
+
   if (inner.typing) {
     const typing = inner.typing.bind(inner);
-    wrapped.typing = async (conversationId, contactId, isTyping) => {
+    wrapped.typing = async (conversationId, contactId, isTyping, draft) => {
       try {
-        await call('typing', () => typing(conversationId, contactId, isTyping));
+        await call('typing', () =>
+          draft === undefined
+            ? typing(conversationId, contactId, isTyping)
+            : typing(conversationId, contactId, isTyping, draft),
+        );
       } catch (error) {
         if (isOwnershipError(error)) throw ownershipError();
         report('typing', error);
@@ -449,6 +488,18 @@ export function failOpenSupport(
         if (isOwnershipError(error)) throw ownershipError();
         report('presence', error);
         return { typing: null } satisfies SupportPresence;
+      }
+    };
+  }
+
+  if (inner.pageViewed) {
+    const pageViewed = inner.pageViewed.bind(inner);
+    wrapped.pageViewed = async (contactId, page) => {
+      try {
+        await call('pageViewed', () => pageViewed(contactId, page));
+      } catch (error) {
+        // The page is stored; the host reads it when it next looks.
+        report('pageViewed', error);
       }
     };
   }
@@ -475,6 +526,18 @@ export function failOpenSupport(
       } catch (error) {
         report('proactive', error);
         return [];
+      }
+    };
+  }
+
+  if (inner.recording) {
+    const recording = inner.recording.bind(inner);
+    wrapped.recording = async (context) => {
+      try {
+        return cleanRecordingGrant(await call('recording', () => recording(context)));
+      } catch (error) {
+        report('recording', error);
+        return null;
       }
     };
   }
@@ -511,6 +574,42 @@ export function failOpenSupport(
         return value;
       })();
       return pending;
+    };
+  }
+
+  if (inner.pastAnswers) {
+    const pastAnswers = inner.pastAnswers.bind(inner);
+    // In the path of every AI answer, so it gets less time than the rest:
+    // the answer is better with past answers, and fine without them.
+    wrapped.pastAnswers = async (query, context) => {
+      try {
+        return cleanPastAnswers(
+          await call(
+            'pastAnswers',
+            () => pastAnswers(query, context),
+            Math.min(limit, PAST_ANSWERS_MS),
+          ),
+        );
+      } catch (error) {
+        report('pastAnswers', error);
+        return [];
+      }
+    };
+  }
+
+  if (inner.closed) {
+    const closed = inner.closed.bind(inner);
+    wrapped.closed = async (conversationIds) => {
+      try {
+        const ids = await call('closed', () => closed(conversationIds));
+        const asked = new Set(conversationIds);
+        return Array.isArray(ids)
+          ? ids.filter((id): id is string => typeof id === 'string' && asked.has(id))
+          : [];
+      } catch (error) {
+        report('closed', error);
+        return [];
+      }
     };
   }
 

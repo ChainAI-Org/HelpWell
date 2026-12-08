@@ -127,6 +127,35 @@ describe('POST /conversations/:id/contact', () => {
     );
   });
 
+  it('takes only a work address when the email card requires one', async () => {
+    await setup({}, { widget: { preChat: { requireWorkEmail: true } } });
+    const id = await startConversation();
+    const free = await visitor.call(`/conversations/${id}/contact`, {
+      body: { email: 'ada@gmail.com' },
+    });
+    expect(free.status).toBe(400);
+    expect((await json<{ error: { message: string } }>(free)).error.message).toBe(
+      'Please use your work email. Free and throwaway addresses are not accepted here.',
+    );
+    expect((await contactRow(id))?.email).toBeNull();
+    const work = await visitor.call(`/conversations/${id}/contact`, {
+      body: { email: 'ada@acme.com' },
+    });
+    expect(work.status).toBe(200);
+  });
+
+  it('turns away a free address on the pre-chat form before anything is written', async () => {
+    await setup({}, { widget: { preChat: { requireWorkEmail: true } } });
+    const response = await visitor.call('/chat', {
+      body: { message: 'How do I export?', email: 'ada@outlook.com', name: 'Ada' },
+    });
+    expect(response.status).toBe(400);
+    const count = rowsOf<{ n: number }>(
+      await db.execute(sql`SELECT count(*)::int AS n FROM helpwell.conversations`),
+    )[0];
+    expect(count?.n).toBe(0);
+  });
+
   it('refuses something that is not an address, and a filled honeypot', async () => {
     const id = await startConversation();
     const bad = await visitor.call(`/conversations/${id}/contact`, { body: { email: 'nope' } });
@@ -661,6 +690,16 @@ describe('typing and presence', () => {
     expect(typing).toHaveBeenCalledTimes(1);
   });
 
+  it('passes a typing preview draft on, capped, and empty once typing stops', async () => {
+    const id = await startConversation();
+    await visitor.call(`/conversations/${id}/typing`, {
+      body: { typing: true, draft: 'x'.repeat(3000) },
+    });
+    expect(typing).toHaveBeenLastCalledWith(id, expect.any(String), true, 'x'.repeat(2000));
+    await visitor.call(`/conversations/${id}/typing`, { body: { typing: false, draft: 'left' } });
+    expect(typing).toHaveBeenLastCalledWith(id, expect.any(String), false, '');
+  });
+
   it('answers presence with only the fields the widget draws, trimmed', async () => {
     const id = await startConversation();
     const presence = await json(await visitor.call(`/conversations/${id}/presence`));
@@ -678,7 +717,9 @@ describe('typing and presence', () => {
       uploads: null,
       typing: true,
       presence: true,
+      reactions: false,
       proactive: false,
+      recording: false,
     });
   });
 });
@@ -761,5 +802,33 @@ describe('GET /status', () => {
       level: null,
       url: 'https://status.acme.com',
     });
+  });
+});
+
+/* ------------------------------------------------------ what is published */
+
+describe('GET /config: whether Updates and Roadmap have anything behind them', () => {
+  it('says no until an entry is published and an idea is on the roadmap', async () => {
+    await setup();
+    const before = await json<{ changelog: { hasEntries: boolean; hasRoadmap: boolean } }>(
+      await visitor.call('/config'),
+    );
+    expect(before.changelog).toMatchObject({ hasEntries: false, hasRoadmap: false });
+
+    await db.execute(sql`INSERT INTO helpwell.changelog_entries (id, version, title, body, status)
+      VALUES ('chg_draft', '1.0', 'Draft', 'Body', 'draft')`);
+    const draftOnly = await json<{ changelog: { hasEntries: boolean } }>(
+      await visitor.call('/config'),
+    );
+    expect(draftOnly.changelog.hasEntries).toBe(false);
+
+    await db.execute(sql`INSERT INTO helpwell.changelog_entries (id, version, title, body, status, published_at)
+      VALUES ('chg_live', '1.1', 'Live', 'Body', 'published', now() - interval '1 minute')`);
+    await db.execute(sql`INSERT INTO helpwell.roadmap_items (id, title, status, votes_count)
+      VALUES ('rm_one', 'Dark mode', 'planned', 0)`);
+    const after = await json<{ changelog: { hasEntries: boolean; hasRoadmap: boolean } }>(
+      await visitor.call('/config'),
+    );
+    expect(after.changelog).toMatchObject({ hasEntries: true, hasRoadmap: true });
   });
 });

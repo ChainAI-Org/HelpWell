@@ -386,21 +386,45 @@ describe('every action round-trips', () => {
           citations: [],
           created_at: '2026-09-23T10:00:03Z',
           author_name: 'Maya',
+          author_avatar_url: 'https://app.example.test/avatars/maya',
+        },
+        {
+          id: 'r5',
+          kind: 'human',
+          body: 'Sam here.',
+          citations: [],
+          created_at: '2026-09-23T10:00:04Z',
+          author_name: 'Sam',
+          author_avatar_url: 'javascript:alert(1)',
         },
       ],
     }));
     const thread = await body<{
       mode: string;
-      messages: { id: string; role: string; feedback: string | null; authorName?: string }[];
+      messages: {
+        id: string;
+        role: string;
+        feedback: string | null;
+        authorName?: string;
+        authorAvatarUrl?: string;
+      }[];
     }>(await visitor.call(`/conversations/${id}`));
     expect(thread.mode).toBe('human');
     expect(thread.messages.map((m) => [m.id, m.role])).toEqual([
       ['r1', 'customer'],
       [agent!.id, 'agent'],
       ['r4', 'human'],
+      ['r5', 'human'],
     ]);
     expect(thread.messages[1]?.feedback).toBe('helpful');
     expect(thread.messages[2]?.authorName).toBe('Maya');
+    // A teammate's photo comes through only as an https URL.
+    expect(thread.messages.map((m) => m.authorAvatarUrl)).toEqual([
+      undefined,
+      undefined,
+      'https://app.example.test/avatars/maya',
+      undefined,
+    ]);
     expect(remote.of('thread')[0]?.body).toEqual({ sourceId: id });
   });
 
@@ -413,11 +437,18 @@ describe('every action round-trips', () => {
     expect(remote.of('handoff')[0]?.body).toEqual({ sourceId: id });
 
     const seenId = '6f1c1c52-8f5d-4b61-9d2f-0a4f8e1d2c3b';
+    // A teammate's reply by the extension's id, an AI answer by this install's.
+    const answerId = 'msg_mw8cjg9ibj10nqp920zl';
     const seen = await visitor.call(`/conversations/${id}/seen`, {
-      body: { messageIds: [seenId] },
+      body: { messageIds: [seenId, answerId] },
     });
     expect(seen.status).toBe(200);
-    expect(remote.of('seen')[0]?.body).toEqual({ sourceId: id, messageIds: [seenId] });
+    expect(remote.of('seen')[0]?.body).toEqual({ sourceId: id, messageIds: [seenId, answerId] });
+    const bad = await visitor.call(`/conversations/${id}/seen`, {
+      body: { messageIds: ['<script>'] },
+    });
+    expect(bad.status).not.toBe(200);
+    expect(remote.of('seen')).toHaveLength(1);
   });
 
   it('mirrors again when the visitor leaves an email', async () => {
@@ -462,6 +493,36 @@ describe('every action round-trips', () => {
       contactSourceId: expect.stringMatching(/^con_/),
       anonymousId: 'browser_abc123',
     });
+  });
+
+  it('asks whether to record a visit, and passes on only a well-formed grant', async () => {
+    remote.set('recording', () => ({
+      handled: true,
+      recording: { scriptUrl: '/replay/recorder.js', endpoint: '/replay/ingest', token: 't.1' },
+    }));
+    const context = {
+      contactId: null,
+      anonymousId: 'browser_abc123',
+      path: '/billing',
+      identified: false,
+      appVersion: '2.4.1',
+    };
+    expect(await extension.recording!(context)).toEqual({
+      scriptUrl: '/replay/recorder.js',
+      endpoint: '/replay/ingest',
+      token: 't.1',
+    });
+    expect(remote.of('recording')[0]?.body).toEqual({
+      contactSourceId: null,
+      anonymousId: 'browser_abc123',
+      path: '/billing',
+      identified: false,
+      appVersion: '2.4.1',
+    });
+    remote.set('recording', () => ({ handled: true, recording: { scriptUrl: 'http://x' } }));
+    expect(await extension.recording!(context)).toBeNull();
+    remote.set('recording', () => ({ handled: false }));
+    expect(await extension.recording!(context)).toBeNull();
   });
 
   it('stops asking for an action the service does not have, for a while', async () => {
@@ -999,10 +1060,12 @@ describe('live support over the protocol', () => {
     });
     expect(response.status).toBe(204);
     expect(remote.of('typing')[0]?.body).toEqual({ sourceId: id, typing: true });
+    await visitor.call(`/conversations/${id}/typing`, { body: { typing: true, draft: 'Hel' } });
+    expect(remote.of('typing')[1]?.body).toEqual({ sourceId: id, typing: true, draft: 'Hel' });
     await expect(extension.typing!(id, 'con_someone_else', true)).rejects.toMatchObject({
       code: 'forbidden',
     });
-    expect(remote.of('typing')).toHaveLength(1);
+    expect(remote.of('typing')).toHaveLength(2);
   });
 
   it('shows presence as the service describes it, and nothing it cannot read', async () => {
@@ -1013,13 +1076,23 @@ describe('live support over the protocol', () => {
         typing: { name: 'Maya' },
         seenUpTo: 'msg_1',
         notice: { text: 'We will email you the reply.', askEmail: true, extra: 1 },
+        typingPreview: true,
+        replySound: 'pop',
       },
     }));
     expect(await body(await visitor.call(`/conversations/${id}/presence`))).toEqual({
       typing: { name: 'Maya' },
       seenUpTo: 'msg_1',
       notice: { text: 'We will email you the reply.', askEmail: true },
+      typingPreview: true,
+      replySound: 'pop',
     });
+    // A sound is only ever a short name.
+    remote.set('presence', () => ({
+      handled: true,
+      presence: { typing: null, replySound: '<img src=x>' },
+    }));
+    expect(await extension.presence!(id)).toEqual({ typing: null });
     remote.set('presence', () => ({ handled: true, presence: { typing: 'yes' } }));
     expect(await extension.presence!(id)).toEqual({ typing: null });
     remote.set('presence', () => ({ handled: false, reason: 'not_found' }));
