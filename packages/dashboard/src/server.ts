@@ -43,15 +43,21 @@ import {
   CHANGELOG_STATUSES,
   type ChangelogStatus,
   createChangelogEntry,
+  createRoadmap,
   deleteChangelogEntry,
+  deleteRoadmap,
   getChangelogEntry,
   getConversation,
   getRoadmap,
   listChangelog,
   listConversations,
+  listFields,
+  listRoadmaps,
   markReviewed,
+  moveRoadmapItem,
   pruneConversations,
   ROADMAP_STATUSES,
+  type RoadmapSummary,
   rangeFor,
   removeTag,
   reportBundle,
@@ -60,6 +66,7 @@ import {
   setTopic,
   submitIdea,
   updateChangelogEntry,
+  updateRoadmap,
 } from '@helpwell/core/repos';
 import { SettingsStore } from '@helpwell/core/settings';
 import { decodeSegments, mountPath, type RawHtml, stripMountPath } from '@helpwell/ui';
@@ -72,6 +79,7 @@ import { button, empty } from './components.js';
 import { byMode, type ContentMode } from './content-mode.js';
 import type { ImportJobs } from './import-jobs.js';
 import {
+  can,
   type DashboardAccess,
   type DashboardContext,
   type NavKey,
@@ -96,8 +104,11 @@ import { playbookPost, playbookScreen } from './pages/playbook.js';
 import {
   changelogAdminPage,
   changelogEditorPage,
+  newRoadmapPage,
+  type RoadmapTrackedLinks,
   roadmapAdminPage,
   roadmapEditorPage,
+  roadmapSettingsPage,
 } from './pages/publishing.js';
 import { rangePreset, reportsExport, reportsPage } from './pages/reports.js';
 import { connectionsPage, SETTINGS_TABS, settingsPage } from './pages/settings.js';
@@ -107,6 +118,7 @@ import {
   webhooksPost,
   webhooksScreen,
 } from './pages/webhooks.js';
+import type { WidgetCatalog } from './pages/widget-settings.js';
 
 export interface DashboardConfig extends ModelConfig {
   db: Db;
@@ -126,6 +138,30 @@ export interface DashboardConfig extends ModelConfig {
    * Unset: both.
    */
   access?: (request: Request) => DashboardAccess | Promise<DashboardAccess>;
+  /**
+   * The host's brand colours (a brand kit, a design system), offered first among the help
+   * center's colours. Asked only when the help center settings open. Unset: none.
+   */
+  brandColors?: (request: Request) => readonly string[] | Promise<readonly string[]>;
+  /**
+   * Pages the host shows on screens of its own, by page: links to them leave the frame for the
+   * host's address. Unset: the dashboard's own pages.
+   */
+  pageLinks?: Partial<Record<NavKey | 'status', string>>;
+  /**
+   * Where the host tracks the team's work on roadmap items (a tracker of its own). On internal
+   * roadmaps each card shows its tracked item's state and who is on it, and selected cards can be
+   * sent there; public roadmaps never show it. Unset: none.
+   */
+  roadmapTracking?: RoadmapTracking;
+  /**
+   * The host's bounce checks for addresses visitors leave in the widget, shown on the widget's
+   * Chat stage: whether new addresses are checked, how many checks are left, and the page where
+   * they are set up. Unset or null: the widget settings say nothing about them.
+   */
+  emailChecks?: (
+    request: Request,
+  ) => Promise<{ on: boolean; remaining: number; href: string } | null>;
   /** Read instructions.md from the repo, so the agent tab can show it. */
   readInstructions?: () => Promise<string> | string;
   /** Persist an edited instructions.md back to the repo. */
@@ -327,6 +363,7 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
       contentMode: config.contentMode ?? 'repo',
       ...(config.access ? { access: await config.access(request) } : {}),
       signOutAction: gate.signOutAction(request),
+      ...(config.pageLinks ? { pageLinks: config.pageLinks } : {}),
     };
 
     // A malformed escape (`/admin/helpwell/%zz`) is a bad URL, not a crash.
@@ -423,9 +460,7 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
           : changelogScreen(config.db, context, url);
 
       case 'roadmap':
-        return segments[1] === 'new'
-          ? page(context, 'roadmap', { title: 'Add to the roadmap' }, roadmapEditorPage(context))
-          : roadmapScreen(config.db, context);
+        return roadmapScreens(config.db, context, segments.slice(1), url, request);
 
       case 'engage':
         // The list, the gallery, the editor and results: pages/engage.ts.
@@ -443,7 +478,7 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
         return evalsScreen(config, context, segments.slice(1), url, settings);
 
       case 'settings':
-        return settingsScreen(config, context, url, settings);
+        return settingsScreen(config, context, url, settings, request);
 
       case 'connections':
         return connectionsScreen(config, context, settings);
@@ -615,13 +650,86 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
     );
   }
 
-  async function roadmapScreen(db: Db, context: DashboardContext) {
-    const board = await getRoadmap(db, { limitPerColumn: 200 });
+  /**
+   * The roadmaps: `/roadmap?roadmap=<id>` a board (the first roadmap without one),
+   * `/roadmap/new?roadmap=<id>` Add item, `/roadmap/boards/new` a new roadmap and
+   * `/roadmap/boards/<id>` a roadmap's settings.
+   */
+  async function roadmapScreens(
+    db: Db,
+    context: DashboardContext,
+    rest: string[],
+    url: URL,
+    request: Request,
+  ) {
+    const roadmaps = await listRoadmaps(db);
+    if (rest[0] === 'new') {
+      return page(
+        context,
+        'roadmap',
+        { title: 'Add to the roadmap' },
+        roadmapEditorPage(
+          context,
+          roadmaps,
+          {},
+          {
+            title: '',
+            body: '',
+            status: 'planned',
+            roadmap: url.searchParams.get('roadmap') ?? '',
+          },
+        ),
+      );
+    }
+    if (rest[0] === 'boards' && rest[1] === 'new') {
+      return page(context, 'roadmap', { title: 'New roadmap' }, newRoadmapPage(context, roadmaps));
+    }
+    if (rest[0] === 'boards' && rest[1]) {
+      const roadmap = roadmaps.find((r) => r.id === rest[1]);
+      if (!roadmap)
+        return page(context, 'roadmap', { title: 'Not found' }, notFoundBody(context), 404);
+      return page(
+        context,
+        'roadmap',
+        { title: 'Roadmap settings' },
+        roadmapSettingsPage(context, roadmaps, roadmap),
+      );
+    }
+    const current: RoadmapSummary = roadmaps.find(
+      (r) => r.id === url.searchParams.get('roadmap'),
+    ) ??
+      roadmaps[0] ?? { id: '', name: 'Roadmap', visibility: 'internal', position: 0, itemCount: 0 };
+    const board = await getRoadmap(db, { limitPerColumn: 200, roadmapId: current.id });
+    // Tracked work is the team's own: only internal roadmaps link to it.
+    const tracking = current.visibility === 'internal' ? config.roadmapTracking : undefined;
+    let tracked: RoadmapTrackedLinks | null = null;
+    if (tracking) {
+      const ids = ROADMAP_STATUSES.flatMap((status) => board[status].map((item) => item.id));
+      tracked = ids.length
+        ? await Promise.resolve(tracking.links(request, ids)).catch(() => ({}))
+        : {};
+    }
     return page(
       context,
       'roadmap',
-      { title: 'Roadmap', subtitle: 'What customers voted for, and what you decided to build.' },
-      roadmapAdminPage(context, board),
+      {
+        title: 'Roadmap',
+        subtitle: 'Plan what you build. Customers only see a roadmap you make public.',
+      },
+      roadmapAdminPage(
+        context,
+        roadmaps,
+        current,
+        board,
+        tracking && tracked
+          ? {
+              noun: tracking.noun,
+              links: tracked,
+              notice: url.searchParams.get('tracked'),
+              newHref: tracking.newHref?.(current.id) ?? null,
+            }
+          : null,
+      ),
     );
   }
 
@@ -644,15 +752,30 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
     context: DashboardContext,
     url: URL,
     settings: Settings,
+    request: Request,
   ) {
     // An unknown tab is the first one, not an empty page.
     const requested = url.searchParams.get('tab');
     const tab = SETTINGS_TABS.find((option) => option.key === requested)?.key ?? 'general';
+    const catalog =
+      tab === 'widget'
+        ? {
+            ...(await widgetCatalog(config.db)),
+            emailChecks: config.emailChecks
+              ? await config.emailChecks(request).catch(() => null)
+              : null,
+          }
+        : undefined;
+    const brandColors =
+      tab === 'knowledge' && config.brandColors
+        ? await Promise.resolve(config.brandColors(request)).catch(() => [])
+        : undefined;
+    const screen = brandColors ? { ...context, brandColors } : context;
     return page(
-      context,
+      screen,
       'settings',
       { title: 'Settings', subtitle: 'Saved the moment you change something.' },
-      settingsPage(context, settings, tab, secretStatus(config)),
+      settingsPage(screen, settings, tab, secretStatus(config), catalog),
     );
   }
 
@@ -695,6 +818,20 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
     );
   }
 }
+
+/**
+ * The host's tracker for roadmap work (`DashboardConfig.roadmapTracking`). `noun` names one tracked
+ * item ("issue"); `links` gives, for the cards that have one, its state and who is on it; `track`
+ * sends cards that have none, returning how many it took.
+ */
+export interface RoadmapTracking {
+  noun: string;
+  links(request: Request, itemIds: string[]): RoadmapTrackedLinks | Promise<RoadmapTrackedLinks>;
+  track(request: Request, itemIds: string[]): Promise<{ done: number }>;
+  /** The host's page for a new tracked item that goes on this roadmap. Unset: no button. */
+  newHref?(roadmapId: string): string;
+}
+export type { RoadmapTrackedLinks } from './pages/publishing.js';
 
 /* ----------------------------------------------------------------- posts */
 
@@ -792,53 +929,129 @@ async function handlePost(
   }
 
   if (section === 'roadmap') {
+    const base = `${context.basePath}/roadmap`;
+    const boardHref = (id: string) => `${base}?roadmap=${encodeURIComponent(id)}`;
+    const roadmaps = await listRoadmaps(config.db);
+    const invalid = (body: RawHtml, title: string) =>
+      new Response(renderDashboard(context, 'roadmap', { title }, body), {
+        status: 400,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+
+    // Selected cards sent to the host's tracker.
+    if (segments[1] === 'track') {
+      const from = value('from');
+      const back = roadmaps.some((r) => r.id === from) ? boardHref(from) : base;
+      const ids = [...new Set(form.getAll('ids').map(String).filter(Boolean))].slice(0, 100);
+      const internal = roadmaps.find((r) => r.id === from)?.visibility === 'internal';
+      if (!config.roadmapTracking || !internal || !can(context, 'configure') || ids.length === 0)
+        return redirect(back);
+      const result = await config.roadmapTracking.track(request, ids).catch(() => ({ done: -1 }));
+      return redirect(`${back}${back.includes('?') ? '&' : '?'}tracked=${result.done}`);
+    }
+
+    if (segments[1] === 'boards' && segments[2] === 'new') {
+      const name = value('name').trim();
+      const visibility = value('visibility') === 'public' ? 'public' : 'internal';
+      if (!name || name.length > 80) {
+        return invalid(
+          newRoadmapPage(
+            context,
+            roadmaps,
+            { name: name ? 'Keep the name under 80 characters.' : 'Give the roadmap a name.' },
+            { name: value('name'), visibility },
+          ),
+          'New roadmap',
+        );
+      }
+      const id = await createRoadmap(config.db, { name, visibility });
+      return redirect(boardHref(id));
+    }
+
+    if (segments[1] === 'boards' && segments[2]) {
+      const roadmap = roadmaps.find((r) => r.id === segments[2]);
+      if (!roadmap) return redirect(base);
+      const action = value('action');
+      if (action === 'visibility') {
+        const visibility = value('visibility');
+        if (visibility === 'public' || visibility === 'internal') {
+          await updateRoadmap(config.db, roadmap.id, { visibility });
+        }
+        return redirect(boardHref(roadmap.id));
+      }
+      if (action === 'rename') {
+        const name = value('name').trim();
+        if (!name || name.length > 80) {
+          return invalid(
+            roadmapSettingsPage(
+              context,
+              roadmaps,
+              roadmap,
+              { name: name ? 'Keep the name under 80 characters.' : 'Give the roadmap a name.' },
+              value('name'),
+            ),
+            'Roadmap settings',
+          );
+        }
+        await updateRoadmap(config.db, roadmap.id, { name });
+        return redirect(boardHref(roadmap.id));
+      }
+      if (action === 'delete' && roadmaps.length > 1) {
+        await deleteRoadmap(config.db, roadmap.id);
+        return redirect(base);
+      }
+      return redirect(boardHref(roadmap.id));
+    }
+
     if (segments[1] === 'new') {
       const title = value('title').trim();
       const status = value('status') || 'under_review';
+      const roadmapId = value('roadmap');
       const errors: Record<string, string> = {};
       if (!title) errors.title = 'Give it a title.';
       if (!isRoadmapStatus(status)) errors.status = 'Pick a lane from the list.';
+      if (!roadmaps.some((r) => r.id === roadmapId)) errors.roadmap = 'Pick a roadmap.';
       if (!isRoadmapStatus(status) || Object.keys(errors).length > 0) {
-        return new Response(
-          renderDashboard(
-            context,
-            'roadmap',
-            { title: 'Add to the roadmap' },
-            roadmapEditorPage(context, errors, {
-              title: value('title'),
-              body: value('body'),
-              status: isRoadmapStatus(status) ? status : 'planned',
-            }),
-          ),
-          { status: 400, headers: { 'content-type': 'text/html; charset=utf-8' } },
+        return invalid(
+          roadmapEditorPage(context, roadmaps, errors, {
+            title: value('title'),
+            body: value('body'),
+            status: isRoadmapStatus(status) ? status : 'planned',
+            roadmap: roadmapId,
+          }),
+          'Add to the roadmap',
         );
       }
-      const id = await submitIdea(config.db, { title, body: value('body') || undefined });
+      const id = await submitIdea(config.db, {
+        title,
+        body: value('body') || undefined,
+        roadmapId,
+      });
       if (status !== 'under_review') await setRoadmapStatus(config.db, id, status);
-      return redirect(`${context.basePath}/roadmap`);
+      return redirect(boardHref(roadmapId));
     }
 
+    const from = value('from');
     const status = value('status');
     if (status) {
       if (!isRoadmapStatus(status)) {
-        return new Response(
-          renderDashboard(
-            context,
-            'roadmap',
-            { title: 'Roadmap' },
-            empty(
-              'alert',
-              'That is not a lane',
-              'Nothing was moved. Pick one of the four lanes on the board.',
-              button('Back to the roadmap', { href: `${context.basePath}/roadmap`, glyph: 'back' }),
-            ),
+        return invalid(
+          empty(
+            'alert',
+            'That is not a lane',
+            'Nothing was moved. Pick one of the four lanes on the board.',
+            button('Back to the roadmap', { href: base, glyph: 'back' }),
           ),
-          { status: 400, headers: { 'content-type': 'text/html; charset=utf-8' } },
+          'Roadmap',
         );
       }
       await setRoadmapStatus(config.db, value('id'), status);
     }
-    return redirect(`${context.basePath}/roadmap`);
+    const target = value('roadmap');
+    if (target && target !== from && roadmaps.some((r) => r.id === target)) {
+      await moveRoadmapItem(config.db, value('id'), target);
+    }
+    return redirect(from ? boardHref(from) : base);
   }
 
   if (section === 'connections' && value('action').startsWith('webhook-')) {
@@ -886,6 +1099,51 @@ async function badgeCounts(db: Db): Promise<Partial<Record<NavKey, number>>> {
   if (Number(row?.unreviewed ?? 0) > 0) badges.conversations = Number(row?.unreviewed);
   if (Number(row?.gaps ?? 0) > 0) badges.gaps = Number(row?.gaps);
   return badges;
+}
+
+/** Published articles and their collections, for the widget's article picker, and contact fields for the greeting. */
+async function widgetCatalog(db: Db): Promise<WidgetCatalog> {
+  const [articles, collections, fields, published] = await Promise.all([
+    db.execute(sql`
+      SELECT a.slug, a.title, a.collection FROM helpwell.article_index a
+      LEFT JOIN helpwell.collection_index c ON c.id = a.collection
+      WHERE a.status = 'published'
+      ORDER BY COALESCE(c.order_index, 2147483647), a.collection, a.order_index, a.title
+      LIMIT 400
+    `),
+    db.execute(sql`
+      SELECT a.collection AS id, COALESCE(max(c.title), a.collection) AS title
+      FROM helpwell.article_index a
+      LEFT JOIN helpwell.collection_index c ON c.id = a.collection
+      WHERE a.status = 'published'
+      GROUP BY a.collection
+      ORDER BY COALESCE(max(c.order_index), 2147483647), 2
+    `),
+    listFields(db, { includeHidden: false }).catch(() => []),
+    // What the Updates and Roadmap tabs need before the widget shows them (the same test as /config).
+    db.execute(sql`
+      SELECT
+        EXISTS (
+          SELECT 1 FROM helpwell.changelog_entries e
+          WHERE e.status = 'published' AND e.published_at IS NOT NULL AND e.published_at <= now()
+        ) AS changelog,
+        EXISTS (
+        SELECT 1 FROM helpwell.roadmap_items i
+        JOIN helpwell.roadmaps r ON r.id = i.roadmap_id AND r.visibility = 'public'
+      ) AS roadmap
+    `),
+  ]);
+  const shown = rowsOf<{ changelog: boolean; roadmap: boolean }>(published)[0];
+  return {
+    published: { changelog: Boolean(shown?.changelog), roadmap: Boolean(shown?.roadmap) },
+    articles: rowsOf<{ slug: string; title: string; collection: string }>(articles),
+    collections: rowsOf<{ id: string; title: string }>(collections),
+    fields: fields
+      .filter((f) => !f.builtin && /^[A-Za-z0-9_-]{1,64}$/.test(f.key))
+      .filter((f) => ['text', 'number', 'url', 'money'].includes(f.type))
+      .slice(0, 20)
+      .map((f) => ({ key: f.key, label: f.label })),
+  };
 }
 
 /**

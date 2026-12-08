@@ -46,10 +46,16 @@ import { engagementStats, npsSummary } from '../../repos/engage.js';
 import type { DateRange } from '../../repos/reports.js';
 import { dailySeries, rangeFor, reportBundle, seriesToCsv } from '../../repos/reports.js';
 import {
+  createRoadmap,
+  deleteRoadmap,
   deleteRoadmapItem,
   getRoadmap,
+  listRoadmaps,
+  moveRoadmapItem,
   ROADMAP_STATUSES,
+  ROADMAP_VISIBILITIES,
   setRoadmapStatus,
+  updateRoadmap,
   updateRoadmapItem,
 } from '../../repos/roadmap.js';
 import { searchArticles } from '../../search/search.js';
@@ -283,9 +289,51 @@ export function adminRoutes(router: Router<RequestContext>): Router<RequestConte
 
   /* -------------------------------------------------------------- roadmap */
 
-  router.get('/admin/roadmap', async ({ context }) => {
+  // `?roadmap=<id>` picks a board; without it, the public one (what this route always returned).
+  router.get('/admin/roadmap', async ({ query, context }) => {
     requireAdmin(context);
-    return json(await getRoadmap(context.db, { limitPerColumn: 200 }));
+    const roadmapId = query.get('roadmap') || undefined;
+    return json(await getRoadmap(context.db, { limitPerColumn: 200, roadmapId }));
+  });
+
+  router.get('/admin/roadmaps', async ({ context }) => {
+    requireAdmin(context);
+    return json({ roadmaps: await listRoadmaps(context.db) });
+  });
+
+  router.post('/admin/roadmaps', async ({ context }) => {
+    requireAdmin(context);
+    const body = await readJson<{ name?: string; visibility?: unknown }>(context.request);
+    const id = await createRoadmap(context.db, {
+      name: body.name ?? '',
+      visibility:
+        body.visibility === undefined
+          ? 'internal'
+          : oneOf(body.visibility, ROADMAP_VISIBILITIES, 'visibility'),
+    });
+    return json({ id }, { status: 201 });
+  });
+
+  router.patch('/admin/roadmaps/:id', async ({ params, context }) => {
+    requireAdmin(context);
+    const body = await readJson<{ name?: string; visibility?: unknown }>(context.request);
+    const found = await updateRoadmap(context.db, params.id!, {
+      name: body.name,
+      visibility:
+        body.visibility === undefined
+          ? undefined
+          : oneOf(body.visibility, ROADMAP_VISIBILITIES, 'visibility'),
+    });
+    if (!found) throw new HelpWellError('not_found', 'No such roadmap');
+    return noContent();
+  });
+
+  router.delete('/admin/roadmaps/:id', async ({ params, context }) => {
+    requireAdmin(context);
+    if (!(await deleteRoadmap(context.db, params.id!))) {
+      throw new HelpWellError('not_found', 'No such roadmap');
+    }
+    return noContent();
   });
 
   router.patch('/admin/roadmap/:id', async ({ params, context }) => {
@@ -295,9 +343,13 @@ export function adminRoutes(router: Router<RequestContext>): Router<RequestConte
       title?: string;
       body?: string | null;
       changelogEntryId?: string | null;
+      roadmapId?: string;
     }>(context.request);
 
     let found = false;
+    if (typeof body.roadmapId === 'string' && body.roadmapId) {
+      found = await moveRoadmapItem(context.db, params.id!, body.roadmapId);
+    }
     if (body.title !== undefined || body.body !== undefined) {
       if (body.title !== undefined && !body.title.trim()) {
         throw new HelpWellError('bad_request', 'A roadmap item needs a title');

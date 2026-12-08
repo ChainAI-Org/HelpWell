@@ -3,7 +3,8 @@
  * than reviewing what the agent did. Engage, the third, is pages/engage.ts.
  */
 
-import type { ChangelogPage, RoadmapBoard } from '@helpwell/core/repos';
+import type { RoadmapVisibility } from '@helpwell/core/db';
+import type { ChangelogPage, RoadmapBoard, RoadmapSummary } from '@helpwell/core/repos';
 import { html, icon, join, type RawHtml, raw } from '@helpwell/ui';
 import {
   button,
@@ -197,66 +198,192 @@ const LANES: {
   { key: 'shipped', label: 'Shipped', tone: 'good' },
 ];
 
-export function roadmapAdminPage(context: DashboardContext, board: RoadmapBoard): RawHtml {
-  const base = `${context.basePath}/roadmap`;
-  const total = LANES.reduce((sum, lane) => sum + board[lane.key].length, 0);
+/** Who sees a roadmap, said the same way everywhere it shows. */
+const SEES: Record<RoadmapVisibility, { short: string; long: string }> = {
+  public: {
+    short: 'Customers see it straight away and can vote.',
+    long: 'Customers see this roadmap in your widget and help center, vote on it and suggest ideas.',
+  },
+  internal: {
+    short: 'Only your team sees it.',
+    long: 'Only your team sees this roadmap. Nothing on it shows in the widget or help center.',
+  },
+};
 
-  if (total === 0) {
-    return empty(
-      'roadmap',
-      'Nothing on the roadmap',
-      'Add an item here, or let customers suggest one from the widget. Suggestions land in "Under review".',
-      can(context, 'configure')
-        ? button('Add an item', { href: `${base}/new`, tone: 'primary', glyph: 'plus' })
-        : null,
-    );
+/** The Public or Internal badge beside a roadmap's name. */
+export function visibilityBadge(visibility: RoadmapVisibility): RawHtml {
+  return visibility === 'public'
+    ? html`<span class="db-vis db-vis--public">${raw(icon('eye', 12))}Public</span>`
+    : html`<span class="db-vis db-vis--internal">${raw(icon('lock', 12))}Internal</span>`;
+}
+
+function roadmapHref(base: string, id: string): string {
+  return `${base}?roadmap=${encodeURIComponent(id)}`;
+}
+
+/** A tracked card's link to the host's tracker: its state, who is on it, and where it opens. */
+export interface RoadmapTrackedLink {
+  label: string;
+  tone?: 'good' | 'warn' | 'bad' | 'info' | 'neutral' | 'accent';
+  assignee?: string | null;
+  href: string;
+}
+export type RoadmapTrackedLinks = Record<string, RoadmapTrackedLink>;
+
+/** The host's tracker as the roadmap screen draws it (`DashboardConfig.roadmapTracking`). */
+export interface RoadmapTrackingView {
+  noun: string;
+  links: RoadmapTrackedLinks;
+  /** How many cards the last "Track" took (-1: it failed), from the redirect back. */
+  notice: string | null;
+  /** The host's page for a new tracked item on this roadmap. */
+  newHref?: string | null;
+}
+
+function initials(name: string): string {
+  return (
+    name
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0] ?? '')
+      .join('')
+      .toUpperCase() || '?'
+  );
+}
+
+/** The tracked item on a card, or (for the team) a way to start tracking it. */
+function trackedRow(
+  item: { id: string; title: string },
+  tracking: RoadmapTrackingView,
+  edit: boolean,
+): RawHtml | null {
+  const link = tracking.links[item.id];
+  if (link) {
+    return html`<div class="db-track"><a class="db-track__link db-pill db-pill--${link.tone ?? 'accent'}" href="${link.href}" target="_top">${capitalize(tracking.noun)} · ${link.label}</a>${
+      link.assignee
+        ? html`<span class="db-track__who" title="${link.assignee}" aria-label="Assigned to ${link.assignee}">${initials(link.assignee)}</span>`
+        : html`<span class="db-track__who db-track__who--none" title="Unassigned" aria-label="Unassigned">--</span>`
+    }</div>`;
   }
+  if (!edit) return null;
+  return html`<div class="db-track"><label class="db-track__pick"><input type="checkbox" form="db-track-form" name="ids" value="${item.id}" aria-label="Select ${item.title}"><span>No ${tracking.noun} yet</span></label><button type="submit" class="db-track__go" form="db-track-form" name="ids" value="${item.id}">Track as ${tracking.noun}</button></div>`;
+}
 
-  return html`
-<div class="db-toolbar">
-  ${can(context, 'configure') ? button('Add an item', { href: `${base}/new`, tone: 'primary', glyph: 'plus' }) : null}
-  <span class="db-muted" style="margin-inline-start:auto">
-    Moving something to Shipped is what announces it.
-  </span>
-</div>
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-<div class="db-grid db-grid--4" style="align-items:start">
+/**
+ * The roadmap screen: every roadmap as a tab with its badge, then the picked
+ * roadmap with its Public | Internal switch and its four lanes.
+ */
+export function roadmapAdminPage(
+  context: DashboardContext,
+  roadmaps: RoadmapSummary[],
+  current: RoadmapSummary,
+  board: RoadmapBoard,
+  tracking: RoadmapTrackingView | null = null,
+): RawHtml {
+  const base = `${context.basePath}/roadmap`;
+  const edit = can(context, 'configure');
+  const total = LANES.reduce((sum, lane) => sum + board[lane.key].length, 0);
+  const otherPublic = roadmaps.find((r) => r.visibility === 'public' && r.id !== current.id);
+  const toPublic = otherPublic
+    ? `Make ${current.name} public? Customers will see it in your widget and help center. ${otherPublic.name} becomes internal.`
+    : `Make ${current.name} public? Customers will see it in your widget and help center and can vote on it.`;
+  const toInternal = `Make ${current.name} internal? Customers stop seeing it in your widget and help center.`;
+  const addHref = `${base}/new?roadmap=${encodeURIComponent(current.id)}`;
+  const moveTo = roadmaps.length > 1;
+
+  const tabs = html`<nav class="db-roadmaps" aria-label="Roadmaps">
+  ${join(
+    roadmaps.map(
+      (roadmap) =>
+        html`<a class="db-roadmaps__tab" href="${raw(roadmapHref(base, roadmap.id))}"${
+          roadmap.id === current.id ? raw(' aria-current="page"') : null
+        }><span>${roadmap.name}</span>${visibilityBadge(roadmap.visibility)}</a>`,
+    ),
+  )}
+  ${edit ? button('New roadmap', { href: `${base}/boards/new`, glyph: 'plus' }) : null}
+</nav>`;
+
+  const visibility = html`<form method="post" action="${base}/boards/${current.id}" class="db-vis-switch" role="group" aria-label="Who sees ${current.name}">
+  <input type="hidden" name="action" value="visibility">
+  ${join(
+    (['public', 'internal'] as const).map(
+      (option) =>
+        html`<button type="submit" name="visibility" value="${option}"${
+          current.visibility === option
+            ? raw(' aria-pressed="true" disabled')
+            : html` aria-pressed="false" data-confirm-button="${option === 'public' ? toPublic : toInternal}"`
+        }${edit ? null : raw(' disabled')}>${raw(icon(option === 'public' ? 'eye' : 'lock', 14))}<span>${
+          option === 'public' ? 'Public' : 'Internal'
+        }</span></button>`,
+    ),
+  )}
+</form>`;
+
+  const lanes =
+    total === 0
+      ? empty(
+          'roadmap',
+          'Nothing on this roadmap',
+          current.visibility === 'public'
+            ? 'Add an item here, or let customers suggest one from the widget. Suggestions land in "Under review".'
+            : 'Add what your team is working on. Only your team sees it.',
+          edit ? button('Add item', { href: addHref, tone: 'primary', glyph: 'plus' }) : null,
+        )
+      : html`<div class="db-grid db-grid--4 db-lanes">
   ${join(
     LANES.map(
       (lane) => html`
   <section>
-    <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+    <div class="db-lane__head">
       ${pill(lane.tone, lane.label)}
-      <span class="db-muted" style="font-size:12.5px">${String(board[lane.key].length)}</span>
+      <span class="db-lane__count">${String(board[lane.key].length)}</span>
     </div>
     ${
       board[lane.key].length === 0
-        ? html`<p class="db-muted" style="font-size:13px">Empty.</p>`
+        ? html`<p class="db-lane__empty">Empty.</p>`
         : join(
             board[lane.key].map(
               (item) => html`
-    <form method="post" action="${base}" class="db-card" style="padding:14px;margin-bottom:10px">
+    <form method="post" action="${base}" class="db-card db-rcard" data-autosubmit>
       <input type="hidden" name="id" value="${item.id}">
-      <div style="display:flex;gap:10px;align-items:flex-start">
+      <input type="hidden" name="from" value="${current.id}">
+      <div class="db-rcard__top">
         <div style="flex:1;min-width:0">
-          <div style="font-weight:620;font-size:13.5px">${item.title}</div>
-          ${item.body ? html`<div class="db-muted" style="font-size:12.5px;margin-top:3px">${item.body}</div>` : null}
+          <div class="db-rcard__title">${item.title}</div>
+          ${item.body ? html`<div class="db-rcard__body">${item.body}</div>` : null}
         </div>
-        <span class="db-pill db-pill--neutral" title="votes">${raw(icon('arrowUp', 11))}${String(item.votesCount)}</span>
+        ${
+          current.visibility === 'public' || item.votesCount > 0
+            ? html`<span class="db-pill db-pill--neutral" title="votes">${raw(icon('arrowUp', 11))}${String(item.votesCount)}</span>`
+            : null
+        }
       </div>
+      ${tracking ? trackedRow(item, tracking, edit) : null}
       ${
-        can(context, 'configure')
-          ? html`<div style="margin-top:10px">
-        ${select(
+        edit
+          ? html`<div class="db-rcard__controls">
+        <label class="db-rcard__field"><span class="db-sr">Lane</span>${select(
           'status',
           item.status,
           LANES.map((option) => ({ value: option.key, label: option.label })),
-        )}
-      </div>
-      <div style="margin-top:8px;display:flex;gap:6px">
-        ${button('Move', { glyph: 'check' })}
+        )}</label>
+        ${
+          moveTo
+            ? html`<label class="db-rcard__field"><span class="db-sr">Roadmap</span>${select(
+                'roadmap',
+                current.id,
+                roadmaps.map((r) => ({
+                  value: r.id,
+                  label: `${r.id === current.id ? 'On' : 'Move to'} ${r.name} (${r.visibility === 'public' ? 'public' : 'internal'})`,
+                })),
+              )}</label>`
+            : null
+        }
+        ${button('Save', { glyph: 'check' })}
       </div>`
-          : html`<div class="db-muted" style="margin-top:8px;font-size:12.5px">${LANES.find((l) => l.key === item.status)?.label ?? item.status}</div>`
+          : html`<div class="db-rcard__body" style="margin-top:8px">${LANES.find((l) => l.key === item.status)?.label ?? item.status}</div>`
       }
     </form>`,
             ),
@@ -266,22 +393,71 @@ export function roadmapAdminPage(context: DashboardContext, board: RoadmapBoard)
     ),
   )}
 </div>`;
+
+  return html`
+${tabs}
+<section class="db-card db-roadmap">
+  <div class="db-roadmap__head">
+    <div class="db-roadmap__name">
+      <h2>${current.name}</h2>
+      <p>${SEES[current.visibility].long}</p>
+    </div>
+    <div class="db-roadmap__actions">
+      ${visibility}
+      ${edit && tracking?.newHref ? button(`New ${tracking.noun}`, { href: tracking.newHref, glyph: 'plus', top: true }) : null}
+      ${edit && total > 0 ? button('Add item', { href: addHref, tone: 'primary', glyph: 'plus' }) : null}
+      ${edit ? button('Settings', { href: `${base}/boards/${current.id}`, glyph: 'settings' }) : null}
+    </div>
+  </div>
+  ${lanes}
+</section>
+${tracking && edit ? trackBar(base, current.id, tracking) : null}`;
+}
+
+/**
+ * The floating bar for selected cards: send them all to the host's tracker at once. Hidden until a
+ * card is ticked (client/shell.ts), so selecting never moves the board.
+ */
+function trackBar(base: string, roadmapId: string, tracking: RoadmapTrackingView): RawHtml {
+  const done = tracking.notice === null ? null : Number(tracking.notice);
+  const flash =
+    done === null || Number.isNaN(done)
+      ? null
+      : done < 0
+        ? html`<p class="db-track-flash db-track-flash--bad" role="status">That did not work. Try again.</p>`
+        : html`<p class="db-track-flash" role="status">${
+            done === 0
+              ? `Those cards already have an ${tracking.noun}.`
+              : `${done} ${done === 1 ? 'card is' : 'cards are'} now tracked as ${done === 1 ? `an ${tracking.noun}` : `${tracking.noun}s`}.`
+          }</p>`;
+  return html`${flash}<form method="post" action="${base}/track" id="db-track-form" class="db-trackbar" role="toolbar" aria-label="Selected cards" hidden>
+  <input type="hidden" name="from" value="${roadmapId}">
+  <strong data-track-count>0 selected</strong>
+  <button type="submit">${raw(icon('plus', 14))}Track as ${tracking.noun}s</button>
+  <button type="button" data-track-clear>${raw(icon('close', 14))}Clear</button>
+</form>`;
 }
 
 export function roadmapEditorPage(
   context: DashboardContext,
+  roadmaps: RoadmapSummary[],
   errors: Record<string, string> = {},
-  draft: { title: string; body: string; status: string } = {
+  draft: { title: string; body: string; status: string; roadmap: string } = {
     title: '',
     body: '',
     status: 'planned',
+    roadmap: '',
   },
 ): RawHtml {
   const base = `${context.basePath}/roadmap`;
+  // Add item opens from inside a roadmap: the item goes on that one, so there is nothing to pick.
+  const target = roadmaps.find((r) => r.id === draft.roadmap) ?? roadmaps[0];
   return html`
 <form method="post" action="${base}/new" class="db-card" data-protect-draft ${Object.keys(errors).length ? raw('data-helpwell-dirty') : null} style="max-width:640px">
-  <h2 class="db-card__title">Add a roadmap item</h2>
-  <p class="db-card__hint">It appears publicly straight away, so people can vote on it.</p>
+  <input type="hidden" name="roadmap" value="${target?.id ?? ''}">
+  <h2 class="db-card__title">Add to ${target?.name ?? 'the roadmap'} ${target ? visibilityBadge(target.visibility) : null}</h2>
+  <p class="db-card__hint">${target ? SEES[target.visibility].short : ''}</p>
+  ${errors.roadmap ? html`<span class="db-error" role="alert">${errors.roadmap}</span>` : null}
   ${field('Title', textInput('title', draft.title, { placeholder: 'Bulk export' }), null, errors.title)}
   ${field('Detail', textArea('body', draft.body, { rows: 4, placeholder: 'Optional. What it is and why.' }))}
   ${field(
@@ -295,8 +471,75 @@ export function roadmapEditorPage(
     errors.status,
   )}
   <div style="margin-top:14px;display:flex;gap:8px">
-    ${button('Add', { tone: 'primary', glyph: 'plus' })}
+    ${button('Add item', { tone: 'primary', glyph: 'plus' })}
+    ${button('Cancel', { href: target ? roadmapHref(base, target.id) : base })}
+  </div>
+</form>`;
+}
+
+/** A new roadmap: its name and who sees it, internal unless picked otherwise. */
+export function newRoadmapPage(
+  context: DashboardContext,
+  roadmaps: RoadmapSummary[],
+  errors: Record<string, string> = {},
+  draft: { name: string; visibility: RoadmapVisibility } = { name: '', visibility: 'internal' },
+): RawHtml {
+  const base = `${context.basePath}/roadmap`;
+  const current = roadmaps.find((r) => r.visibility === 'public');
+  return html`
+<form method="post" action="${base}/boards/new" class="db-card" style="max-width:640px">
+  <h2 class="db-card__title">New roadmap</h2>
+  ${field('Name', textInput('name', draft.name, { placeholder: 'Development', maxLength: 80 }), null, errors.name)}
+  <fieldset class="db-choices">
+    <legend class="db-field__label">Who sees it</legend>
+    <label class="db-choice">
+      <input type="radio" name="visibility" value="internal"${draft.visibility === 'internal' ? raw(' checked') : null}>
+      <span><span class="db-choice__title">Internal ${visibilityBadge('internal')}</span>
+      <span class="db-choice__hint">Only your team. Good for tracking development work.</span></span>
+    </label>
+    <label class="db-choice">
+      <input type="radio" name="visibility" value="public"${draft.visibility === 'public' ? raw(' checked') : null}>
+      <span><span class="db-choice__title">Public ${visibilityBadge('public')}</span>
+      <span class="db-choice__hint">Customers see it in your widget and help center and can vote.${
+        current ? ` ${current.name} becomes internal, since customers see one roadmap.` : ''
+      }</span></span>
+    </label>
+  </fieldset>
+  <div style="margin-top:14px;display:flex;gap:8px">
+    ${button('Create roadmap', { tone: 'primary', glyph: 'plus' })}
     ${button('Cancel', { href: base })}
   </div>
 </form>`;
+}
+
+/** A roadmap's settings: its name, and deleting it with everything on it. */
+export function roadmapSettingsPage(
+  context: DashboardContext,
+  roadmaps: RoadmapSummary[],
+  roadmap: RoadmapSummary,
+  errors: Record<string, string> = {},
+  name = roadmap.name,
+): RawHtml {
+  const base = `${context.basePath}/roadmap`;
+  const action = `${base}/boards/${roadmap.id}`;
+  const items = roadmap.itemCount === 1 ? '1 item' : `${roadmap.itemCount} items`;
+  return html`
+<form method="post" action="${action}" class="db-card" style="max-width:640px">
+  <input type="hidden" name="action" value="rename">
+  <h2 class="db-card__title">${roadmap.name} ${visibilityBadge(roadmap.visibility)}</h2>
+  <p class="db-card__hint">${SEES[roadmap.visibility].long} Change it with the Public | Internal switch on the roadmap.</p>
+  ${field('Name', textInput('name', name, { maxLength: 80 }), null, errors.name)}
+  <div style="margin-top:14px;display:flex;gap:8px">
+    ${button('Save', { tone: 'primary', glyph: 'check' })}
+    ${button('Back to the roadmap', { href: roadmapHref(base, roadmap.id), glyph: 'back' })}
+  </div>
+</form>
+${
+  roadmaps.length > 1
+    ? html`<form method="post" action="${action}" data-confirm="Delete ${roadmap.name} and its ${items}? This cannot be undone." style="margin-top:14px">
+  <input type="hidden" name="action" value="delete">
+  ${button(`Delete roadmap and its ${items}`, { tone: 'danger', glyph: 'trash' })}
+</form>`
+    : null
+}`;
 }

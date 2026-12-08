@@ -17,6 +17,7 @@ export const idPrefix = {
   gap: 'gap',
   changelog: 'chg',
   roadmap: 'rmp',
+  roadmapBoard: 'rmb',
   vote: 'vot',
   impression: 'imp',
   survey: 'srv',
@@ -32,6 +33,8 @@ export const idPrefix = {
   referral: 'gvr',
   winner: 'gvw',
   draw: 'gvd',
+  pageView: 'pgv',
+  visit: 'vst',
 } as const;
 
 export type IdPrefix = (typeof idPrefix)[keyof typeof idPrefix];

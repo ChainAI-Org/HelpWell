@@ -162,9 +162,11 @@ export async function buildContentManifest(db: Db, settings: Settings): Promise<
   );
   const roadmap = rowsOf<{ id: string; title: string; status: string; votes_count: number }>(
     await db.execute(sql`
-      SELECT id, title, status, votes_count
-      FROM helpwell.roadmap_items
-      ORDER BY votes_count DESC, created_at DESC
+      SELECT i.id, i.title, i.status, i.votes_count
+      FROM helpwell.roadmap_items i
+      -- Only the public roadmap: internal roadmaps never leave the install.
+      JOIN helpwell.roadmaps r ON r.id = i.roadmap_id AND r.visibility = 'public'
+      ORDER BY i.votes_count DESC, i.created_at DESC
       LIMIT ${MAX_ROADMAP}
     `),
   );
@@ -229,6 +231,7 @@ export async function contentFingerprint(db: Db, settings: Settings): Promise<st
         (SELECT count(*) FROM helpwell.roadmap_items) AS ideas,
         (SELECT max(updated_at) FROM helpwell.roadmap_items) AS ideas_at,
         (SELECT coalesce(sum(votes_count), 0) FROM helpwell.roadmap_items) AS votes,
+        (SELECT max(updated_at) FROM helpwell.roadmaps) AS roadmaps_at,
         (SELECT max(updated_at) FROM helpwell.collection_index) AS collections_at
     `),
   );

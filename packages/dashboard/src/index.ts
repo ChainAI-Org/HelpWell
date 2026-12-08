@@ -59,5 +59,11 @@ export {
 export { type RunImportJobOptions, runImportJob } from './pages/import.js';
 export { SETTINGS_TABS, type SettingsTab, WEBHOOK_EVENTS } from './pages/settings.js';
 export { bucketSeries, type ChartPoint, MONTHLY_ABOVE, WEEKLY_ABOVE } from './series.js';
-export { createDashboard, type DashboardConfig, type DashboardHandler } from './server.js';
+export {
+  createDashboard,
+  type DashboardConfig,
+  type DashboardHandler,
+  type RoadmapTrackedLinks,
+  type RoadmapTracking,
+} from './server.js';
 export { dashboardStyles } from './styles.js';

@@ -27,15 +27,24 @@
 import { createHash } from 'node:crypto';
 import { escapeHtml, imageEditorClientScript, type RawHtml, raw } from '@helpwell/ui';
 import { ARTICLE_IMAGES_JS } from './article-images.js';
+import { ARTICLE_TEMPLATES_JS } from './article-templates.js';
 import { EDITOR_KIT_JS, EDITOR_MARK_JS } from './editor-kit.js';
 import { ENGAGE_JS } from './engage.js';
 import { EVAL_RUN_JS } from './evals.js';
 import { FORMS_JS } from './forms.js';
+import { GREETING_FIELDS_JS } from './greeting-fields.js';
+import { HELP_CENTER_DRAFT_JS } from './help-center-draft.js';
 import { KNOWLEDGE_IMPORT_JS } from './knowledge-import.js';
 import { MODEL_PICKER_JS } from './model-picker.js';
 import { PREVIEW_FRAME_JS } from './preview-frame.js';
 import { ARTICLE_PREVIEW_JS, PLAYBOOK_PREVIEW_JS } from './previews.js';
-import { HOME_BLOCKS_JS, WIDGET_CHECKS_JS } from './settings.js';
+import {
+  CHANGELOG_PREVIEW_JS,
+  HOME_BLOCKS_JS,
+  THEME_PICKER_JS,
+  WIDGET_CHECKS_JS,
+  WIDGET_STAGES_JS,
+} from './settings.js';
 import { SHELL_JS } from './shell.js';
 
 /** Every script the dashboard serves, by the name in its file name. */
@@ -49,12 +58,18 @@ const SOURCES = {
   'eval-run': EVAL_RUN_JS,
   'article-preview': ARTICLE_PREVIEW_JS,
   'article-images': ARTICLE_IMAGES_JS,
+  'article-templates': ARTICLE_TEMPLATES_JS,
   'image-editor': imageEditorClientScript(),
   'knowledge-import': KNOWLEDGE_IMPORT_JS,
   'playbook-preview': PLAYBOOK_PREVIEW_JS,
   'widget-checks': WIDGET_CHECKS_JS,
   'home-blocks': HOME_BLOCKS_JS,
+  'widget-stages': WIDGET_STAGES_JS,
+  'theme-picker': THEME_PICKER_JS,
+  'help-center-draft': HELP_CENTER_DRAFT_JS,
+  'greeting-fields': GREETING_FIELDS_JS,
   'preview-frame': PREVIEW_FRAME_JS,
+  'changelog-preview': CHANGELOG_PREVIEW_JS,
 } as const;
 
 export type ClientScriptName = keyof typeof SOURCES;

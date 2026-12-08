@@ -24,6 +24,7 @@ export type ConfigOnlyScreen =
   | 'general'
   | 'agent'
   | 'widget'
+  | 'status'
   | 'knowledge'
   | 'changelog'
   | 'data'
@@ -42,17 +43,22 @@ export interface ConfigOnlyEntry {
    * not listed as config-only there.
    */
   managedEditable?: boolean;
+  /** Means nothing without a config file of one's own, so a managed install does not list it. */
+  managedHidden?: boolean;
 }
 
 export const CONFIG_ONLY: Readonly<Record<string, ConfigOnlyEntry>> = {
   version: {
     screen: 'data',
     reason: 'The config file format. HelpWell writes it; there is nothing to choose.',
+    managedHidden: true,
   },
   'changelog.roadmap.statuses': {
     screen: 'changelog',
     reason:
       'Fixed: the roadmap always has four lanes, Under review, Planned, In progress and Shipped.',
+    // Without a config file there is nothing to set: the Roadmap card's preview names the lanes.
+    managedHidden: true,
   },
   webhooks: {
     screen: 'webhooks',
@@ -74,7 +80,8 @@ export function configOnlyCard(
 ): RawHtml | null {
   const managed = managedContent(context);
   const entries = Object.entries(CONFIG_ONLY).filter(
-    ([, entry]) => entry.screen === screen && !(managed && entry.managedEditable),
+    ([, entry]) =>
+      entry.screen === screen && !(managed && (entry.managedEditable || entry.managedHidden)),
   );
   if (entries.length === 0) return null;
   const where = managed ? 'Set where this install is configured' : undefined;

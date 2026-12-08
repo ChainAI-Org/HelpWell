@@ -13,17 +13,20 @@ import { z } from 'zod';
 import type { ReplyInput } from '../../agent/agent.js';
 import { unresolvedScore } from '../../agent/confidence.js';
 import { rateLimit } from '../../agent/guards.js';
+import { detectProbe, isVisitorBlocked } from '../../agent/probes.js';
 import { isSmallTalk } from '../../agent/small-talk.js';
 import { rowsOf } from '../../db/rows.js';
 import { articleRatings, contacts } from '../../db/schema.js';
 import { personalFields } from '../../engage/personalize.js';
 import { HelpWellError } from '../../errors.js';
 import { idPrefix, newId } from '../../ids.js';
+import { hashIp } from '../../ip-hash.js';
 import {
   getChangelogEntry,
   listChangelog,
   markAllChangelogRead,
   markChangelogRead,
+  publicContent,
   unreadCount,
 } from '../../repos/changelog.js';
 import { getCollection, listCollections, visibleArticles } from '../../repos/collections.js';
@@ -35,17 +38,20 @@ import {
   rateConversation,
   setMessageFeedback,
 } from '../../repos/conversations.js';
-import { noteWidgetSeen } from '../../repos/install-state.js';
+import { noteIdentity, noteWidgetSeen } from '../../repos/install-state.js';
+import { leavePage, recordPageView, touchPageView, visitorPages } from '../../repos/page-views.js';
 import { getRoadmap, submitIdea, toggleVote } from '../../repos/roadmap.js';
 import { recordSearch, searchArticles } from '../../search/search.js';
 import { publicSupportEmail } from '../../settings/support-email.js';
 import { webhookOptionsFor } from '../../webhook-guard.js';
 import { announceChatTurn, emitWebhooks } from '../../webhooks.js';
+import { WORK_EMAIL_MESSAGE, workEmailProblem } from '../../work-email.js';
 import { applyNameOverride } from '../agent-overrides.js';
 import { envOf, type RequestContext } from '../context.js';
 import { publicBotCheck, requireHumanForConversation } from '../human-check.js';
 import {
   cookieHeader,
+  identityRejection,
   upsertIdentifiedContact,
   VISITOR_COOKIE,
   verifyIdentity,
@@ -57,10 +63,12 @@ import {
   absoluteWidgetSettings,
   publicBaseFor,
 } from '../public-urls.js';
+import { cleanReactions, isSingleEmoji } from '../reactions.js';
 import { dateParam, intParam, json, noContent, oneOf, type Router, readJson } from '../router.js';
 import { engageRoutes } from './engage.js';
 import { formsPublicRoutes, hasTriggeredForms } from './forms-public.js';
 import { proactiveRoutes } from './proactive.js';
+import { recordingRoutes } from './recording.js';
 import { widgetContactRoutes, widgetThreadState } from './widget-contact.js';
 import { widgetLiveRoutes } from './widget-live.js';
 import { supportCapabilities } from './widget-shared.js';
@@ -76,6 +84,8 @@ export function publicRoutes(router: Router<RequestContext>): Router<RequestCont
   widgetStatusRoutes(router);
   // Messages and engagements a support extension wants shown: routes/proactive.ts.
   proactiveRoutes(router);
+  // Session recording, when a support extension records visits: routes/recording.ts.
+  recordingRoutes(router);
 
   /* ------------------------------------------------------------- identity */
 
@@ -85,16 +95,40 @@ export function publicRoutes(router: Router<RequestContext>): Router<RequestCont
 
     const secret =
       context.config.identitySecret ?? envOf(context.config).HELPWELL_IDENTITY_SECRET ?? '';
-    const claims = await verifyIdentity(body.token, secret);
+    let claims: Awaited<ReturnType<typeof verifyIdentity>>;
+    try {
+      claims = await verifyIdentity(body.token, secret);
+    } catch (error) {
+      // The install page shows why tokens are turned down (repos/install-state.ts).
+      await noteIdentity(context.db, context.request, {
+        ok: false,
+        reason: identityRejection(error) ?? 'malformed',
+      });
+      throw error;
+    }
+    await noteIdentity(context.db, context.request, { ok: true });
     const { contactId } = await upsertIdentifiedContact(context.db, claims, {
       visitorId: context.peekContactId(),
     });
     // What the widget greets them by, from what the host app told us: never
     // shown to anyone but the person the signed token is for.
-    const { first_name: firstName } = await personalFields(context.db, contactId, ['first_name']);
+    // The other fields the greeting names (`{{ contact.company }}`…), and only those.
+    const greeting = context.settings.widget.greeting;
+    const named = [
+      ...`${greeting.title} ${greeting.subtitle} {{ contact.company }}`.matchAll(
+        /\{\{\s*contact\.([A-Za-z0-9_-]{1,64})/g,
+      ),
+    ].map((match) => match[1]!);
+    const values = await personalFields(context.db, contactId, ['first_name', ...new Set(named)]);
+    const { first_name: firstName, ...fields } = values;
 
     setVisitorCookie(context, contactId);
-    return json({ contactId, identified: true, ...(firstName ? { firstName } : {}) });
+    return json({
+      contactId,
+      identified: true,
+      ...(firstName ? { firstName } : {}),
+      ...(Object.keys(fields).length ? { fields } : {}),
+    });
   });
 
   /** An anonymous visitor id, so the widget can keep one thread across reloads. */
@@ -131,6 +165,89 @@ export function publicRoutes(router: Router<RequestContext>): Router<RequestCont
     return noContent();
   });
 
+  /* ---------------------------------------------------------------- pages */
+
+  /**
+   * Where the visitor is (repos/page-views.ts). `{ url, title }` records the
+   * page they opened and answers its `view` id. `{ view }` says that page is
+   * still open (the widget sends it once a minute while the tab is in front of
+   * them), and `{ view, left: true }` that they closed it. `earlier` is the
+   * trail of pages this tab opened before HelpWell knew who they were, sent
+   * once they start a conversation or sign in.
+   *
+   * Only a visitor HelpWell already knows (they chatted, signed in or filled a
+   * form) is recorded: browsing alone never creates a contact. Anyone else
+   * gets `{ tracked: false }`, and the widget keeps its trail to send later.
+   */
+  router.post('/pages', async ({ context }) => {
+    const body = await readJson<{
+      url?: unknown;
+      title?: unknown;
+      view?: unknown;
+      left?: unknown;
+      earlier?: unknown;
+    }>(context.request);
+    const contactId = context.peekContactId();
+    if (!contactId) return json({ tracked: false, view: null });
+    await enforce(context, `pages:${context.visitorKey()}`, 60, 60);
+
+    const now = new Date();
+    const support = context.config.support;
+    const tell = async (page: { url: string; title: string | null; at: Date; left: boolean }) => {
+      try {
+        await support?.pageViewed?.(contactId, page);
+      } catch {
+        // The page is stored; a host that could not hear about it reads it later.
+      }
+    };
+    const view = typeof body.view === 'string' && body.view.length <= 64 ? body.view : null;
+
+    if (view && body.left === true) {
+      const left = await leavePage(context.db, contactId, view, now);
+      if (left) {
+        const page = (await visitorPages(context.db, contactId, { limit: 1, now })).current;
+        if (page?.id === view)
+          await tell({ url: page.url, title: page.title, at: now, left: true });
+      }
+      return json({ tracked: true, view: null });
+    }
+    if (view && body.url === undefined) {
+      const open = await touchPageView(context.db, contactId, view, now);
+      return json({ tracked: true, view: open ? view : null });
+    }
+
+    if (Array.isArray(body.earlier)) {
+      const newest = (await visitorPages(context.db, contactId, { limit: 1, now })).current;
+      const since = Math.max(now.getTime() - 6 * 3_600_000, newest?.viewedAt.getTime() ?? 0);
+      const trail = body.earlier
+        .slice(-20)
+        .map((entry) => entry as { url?: unknown; title?: unknown; at?: unknown })
+        .map((entry) => ({ ...entry, at: new Date(typeof entry.at === 'string' ? entry.at : NaN) }))
+        .filter((entry) => entry.at.getTime() > since && entry.at.getTime() <= now.getTime())
+        .sort((a, b) => a.at.getTime() - b.at.getTime());
+      for (const entry of trail) {
+        await recordPageView(context.db, {
+          contactId,
+          url: entry.url,
+          title: entry.title,
+          now: entry.at,
+        });
+      }
+    }
+
+    const recorded = await recordPageView(context.db, {
+      contactId,
+      url: body.url,
+      title: body.title,
+      now,
+    });
+    if (!recorded) return json({ tracked: true, view: null });
+    if (recorded.created) {
+      await tell({ url: recorded.view.url, title: recorded.view.title, at: now, left: false });
+    }
+    return json({ tracked: true, view: recorded.view.id });
+  });
+
   /* ----------------------------------------------------------------- chat */
 
   router.post('/chat', async ({ context }) => {
@@ -149,6 +266,18 @@ export function publicRoutes(router: Router<RequestContext>): Router<RequestCont
     if (!body.message?.trim()) {
       throw new HelpWellError('bad_request', 'Empty message', {
         publicMessage: 'Type a message first.',
+      });
+    }
+
+    // "Require work email" on the pre-chat form: checked before anything is written.
+    const typedEmail = body.email?.trim().toLowerCase() ?? '';
+    if (
+      typedEmail &&
+      context.settings.widget.preChat.requireWorkEmail &&
+      workEmailProblem(typedEmail)
+    ) {
+      throw new HelpWellError('bad_request', 'Not a work email', {
+        publicMessage: WORK_EMAIL_MESSAGE,
       });
     }
 
@@ -198,6 +327,17 @@ export function publicRoutes(router: Router<RequestContext>): Router<RequestCont
       requestId: requestIdFrom(body.requestId),
     };
     const support = context.config.support;
+    // A blocked visitor is kept out whoever would answer, the agent or a person (agent/probes.ts).
+    if (
+      support &&
+      (await isVisitorBlocked(context.db, {
+        contactId,
+        ipHash: input.ip ? await hashIp(context.db, input.ip) : null,
+      }))
+    )
+      throw new HelpWellError('blocked', 'Blocked: blocked_visitor', {
+        publicMessage: 'That did not go through.',
+      });
     // Human-mode requests retain the public API's identity and rate-limit boundary.
     if (support) await enforce(context, `human-chat:${context.visitorKey()}`, 120, 3600);
     // A reply to a proactive chat message starts that message's conversation
@@ -217,16 +357,20 @@ export function publicRoutes(router: Router<RequestContext>): Router<RequestCont
         proactiveContext = started.context;
       }
     }
-    const handled = support ? await support.handleMessage(input) : null;
+    // A probe is the agent's to refuse even in a conversation a person has: it gets the one-line
+    // refusal, never reaches the team as a message to answer, and counts towards a block.
+    const handled =
+      support && !detectProbe(input.message) ? await support.handleMessage(input) : null;
+    // The playbook is the same on every message, so the model's prompt cache keeps it; the
+    // proactive message this conversation started from is per conversation and goes after it.
     const extraPlaybook = handled
       ? undefined
-      : [support?.playbook ? await support.playbook() : '', proactiveContext ?? '']
-          .filter(Boolean)
-          .join('\n\n') || undefined;
+      : (support?.playbook ? await support.playbook() : '') || undefined;
     // Tools a support extension switched off, and instructions it adds after
     // the install's own (api/agent-overrides.ts). Never more than Settings allow.
     const overrides = handled ? null : ((await support?.agentOverrides?.()) ?? null);
-    const reply = handled ?? (await context.agent(extraPlaybook, overrides).reply(input));
+    const reply =
+      handled ?? (await context.agent(extraPlaybook, overrides, proactiveContext).reply(input));
     await passedBotCheck(reply.conversationId);
     if (support && !handled) await support.afterReply(reply.conversationId);
     await announceChatTurn(
@@ -284,13 +428,21 @@ export function publicRoutes(router: Router<RequestContext>): Router<RequestCont
     const supportThread = await context.config.support?.thread(conversation.id);
     if (supportThread) {
       const messages = Array.isArray(supportThread.messages)
-        ? supportThread.messages.map((m) =>
-            m.role === 'customer' || typeof m.body !== 'string'
-              ? m
-              : { ...m, body: absoluteMarkdownMedia(m.body, base) },
-          )
+        ? supportThread.messages.map((m) => {
+            const shown =
+              m.role === 'customer' || typeof m.body !== 'string'
+                ? m
+                : { ...m, body: absoluteMarkdownMedia(m.body, base) };
+            // Reactions as the widget draws them: counts only, never who on the team.
+            if (shown.reactions === undefined) return shown;
+            const reactions = cleanReactions(shown.reactions);
+            const { reactions: _raw, ...rest } = shown;
+            return reactions.length ? { ...rest, reactions } : rest;
+          })
         : supportThread.messages;
-      return json({ ...supportThread, messages, ...widgetState });
+      // Closed by the team: still theirs to read and reopen, no longer the one Home continues.
+      const closed = supportThread.status === 'resolved' ? { closed: true } : {};
+      return json({ ...supportThread, messages, ...closed, ...widgetState });
     }
 
     // What each answer was an answer to, to tell small talk from a question.
@@ -329,11 +481,45 @@ export function publicRoutes(router: Router<RequestContext>): Router<RequestCont
     if (!contactId) throw notYours();
     await assertOwnsConversation(context, params.id!, contactId);
     const body = z
-      .object({ messageIds: z.array(z.string().uuid()).min(1).max(100) })
+      .object({
+        // A person's replies (the extension's ids) and the agent's answers (this install's).
+        messageIds: z
+          .array(
+            z
+              .string()
+              .min(1)
+              .max(64)
+              .regex(/^[A-Za-z0-9_-]+$/),
+          )
+          .min(1)
+          .max(100),
+      })
       .strict()
       .parse(await readJson(context.request));
     await support.markSeen(params.id!, contactId, body.messageIds);
     return json({ ok: true });
+  });
+
+  /**
+   * The visitor reacts to a person's reply, or takes the reaction back
+   * (support-extension.ts, `react`). The extension decides which messages
+   * take reactions and returns the message's reactions after the change.
+   */
+  router.post('/conversations/:id/messages/:messageId/reactions', async ({ params, context }) => {
+    const support = context.config.support;
+    if (!support?.react) throw new HelpWellError('not_found', 'Reactions are not enabled');
+    const contactId = context.peekContactId();
+    if (!contactId) throw notYours();
+    await assertOwnsConversation(context, params.id!, contactId);
+    const body = await readJson<{ emoji?: unknown }>(context.request);
+    const messageId = params.messageId ?? '';
+    if (!isSingleEmoji(body?.emoji) || !messageId || messageId.length > 120)
+      throw new HelpWellError('bad_request', 'A reaction is one emoji', {
+        publicMessage: 'Pick one emoji.',
+      });
+    await enforce(context, `react:${contactId}`, 60, 60);
+    const reactions = await support.react(params.id!, contactId, messageId, body.emoji);
+    return json({ reactions: cleanReactions(reactions) });
   });
 
   /** My conversations, for the widget's Messages tab. */
@@ -351,16 +537,26 @@ export function publicRoutes(router: Router<RequestContext>): Router<RequestCont
       LIMIT 20
     `);
 
+    const items = rowsOf<{
+      id: string;
+      status: string;
+      topic: string | null;
+      last_message_at: string | Date;
+      snippet: string | null;
+    }>(result);
+    // The ones the team closed, when a support extension knows. Without the
+    // answer the list still loads, as it always did.
+    const closed = new Set(
+      items.length && context.config.support?.closed
+        ? await context.config.support.closed(items.map((row) => row.id)).catch(() => [])
+        : [],
+    );
+
     return json({
-      items: rowsOf<{
-        id: string;
-        status: string;
-        topic: string | null;
-        last_message_at: string | Date;
-        snippet: string | null;
-      }>(result).map((row) => ({
+      items: items.map((row) => ({
         id: row.id,
         status: row.status,
+        ...(closed.has(row.id) ? { closed: true } : {}),
         topic: row.topic,
         lastMessageAt: row.last_message_at,
         snippet: row.snippet ?? '',
@@ -631,7 +827,7 @@ export function publicRoutes(router: Router<RequestContext>): Router<RequestCont
     }
     await enforce(context, `vote:${context.visitorKey()}`, 60, 3600);
     const contactId = await context.contactId();
-    const result = await toggleVote(context.db, params.id!, contactId);
+    const result = await toggleVote(context.db, params.id!, contactId, { publicOnly: true });
     setVisitorCookie(context, contactId);
     return json(result);
   });
@@ -706,6 +902,7 @@ export function publicRoutes(router: Router<RequestContext>): Router<RequestCont
     // Images the widget draws (the avatar, the launcher, the Home tab's
     // cards) load from this API on the customer's site: absolute URLs.
     const base = publicBaseFor(context);
+    const published = await publicContent(context.db);
     return json({
       product: {
         name: settings.product.name,
@@ -722,6 +919,8 @@ export function publicRoutes(router: Router<RequestContext>): Router<RequestCont
       agent: {
         name: settings.agent.name,
         avatarUrl: absoluteOptionalUrl(settings.agent.avatarUrl, base),
+        // The longest message the chat takes, so the widget can say so before sending.
+        maxMessageLength: settings.agent.spend.maxMessageLength,
       },
       support: supportCapabilities(context.config.support),
       // Set only when a challenge can actually run: the site key, never the secret.
@@ -742,6 +941,9 @@ export function publicRoutes(router: Router<RequestContext>): Router<RequestCont
         notification: settings.changelog.notification,
         groupBy: settings.changelog.groupBy,
         roadmapEnabled: settings.changelog.roadmap.enabled,
+        // Whether there is anything published: no entries, no Updates tab; no ideas, no Roadmap tab.
+        hasEntries: published.changelog,
+        hasRoadmap: published.roadmap,
         whoCanSubmit: settings.changelog.roadmap.whoCanSubmit,
       },
       unread: await unreadCount(context.db, context.peekContactId()),

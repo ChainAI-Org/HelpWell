@@ -178,6 +178,27 @@ export async function unreadCount(db: Db, contactId: string | null): Promise<num
   return Number(rowsOf<{ n: number | string }>(result)[0]?.n ?? 0);
 }
 
+/**
+ * Whether there is anything public to show under the widget's Updates and
+ * Roadmap tabs. A tab with nothing behind it is not drawn, so a product
+ * without a changelog or roadmap does not advertise an empty one.
+ */
+export async function publicContent(db: Db): Promise<{ changelog: boolean; roadmap: boolean }> {
+  const result = await db.execute<{ changelog: boolean; roadmap: boolean }>(sql`
+    SELECT
+      EXISTS (
+        SELECT 1 FROM helpwell.changelog_entries e
+        WHERE e.status = 'published' AND e.published_at IS NOT NULL AND e.published_at <= now()
+      ) AS changelog,
+      EXISTS (
+        SELECT 1 FROM helpwell.roadmap_items i
+        JOIN helpwell.roadmaps r ON r.id = i.roadmap_id AND r.visibility = 'public'
+      ) AS roadmap
+  `);
+  const row = rowsOf<{ changelog: boolean; roadmap: boolean }>(result)[0];
+  return { changelog: Boolean(row?.changelog), roadmap: Boolean(row?.roadmap) };
+}
+
 export async function markChangelogRead(db: Db, entryId: string, contactId: string): Promise<void> {
   await db.insert(changelogReads).values({ entryId, contactId }).onConflictDoNothing();
 }

@@ -35,6 +35,7 @@ export type {
   NewContact,
   RoadmapItem,
   RoadmapStatus,
+  RoadmapVisibility,
   ToolCall,
 } from './db/schema.js';
 export * as schema from './db/schema.js';

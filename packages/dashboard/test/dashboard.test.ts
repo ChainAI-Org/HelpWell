@@ -419,12 +419,76 @@ describe('knowledge base', () => {
     ]);
   });
 
-  it('lists articles grouped by collection, drafts included', async () => {
+  it('lists published articles grouped by collection, with drafts behind the status filter', async () => {
     const page = await body('/knowledge');
-    expect(page).toContain('Billing');
+    expect(page).toContain('<h2 class="db-kb__title">Billing</h2>');
     expect(page).toContain('Exporting invoices');
-    expect(page).toContain('Not ready');
-    expect(page).toContain('Draft');
+    expect(page).toContain('Download a PDF.');
+    // One bar: search, the status filter with its counts, and the menu that starts an article.
+    expect(page).toContain('placeholder="Search articles"');
+    expect(page).toMatch(/aria-current="page">Published <span class="db-kb__n">1<\/span>/);
+    expect(page).toMatch(/\?status=draft">Drafts <span class="db-kb__n">1<\/span>/);
+    expect(page).toContain('>Blank article<');
+    expect(page).toContain(`href="${BASE}/knowledge/_templates"`);
+    expect(page).not.toContain('Not ready');
+
+    const drafts = await body('/knowledge?status=draft');
+    expect(drafts).toContain('Not ready');
+    expect(drafts).not.toContain('Exporting invoices');
+    expect(drafts).toMatch(/aria-current="page">Drafts/);
+    // Nothing archived: the filter says so instead of an empty table.
+    expect(await body('/knowledge?status=archived')).toContain('class="db-kb__none"');
+  });
+
+  it('says how often the agent cited an article in the last 30 days', async () => {
+    expect(await body('/knowledge')).not.toContain('db-kb__cited"');
+    await db.insert(schema.contacts).values({ id: 'con_9', email: 'grace@example.com' });
+    await db.insert(schema.conversations).values({ id: 'cnv_9', contactId: 'con_9' });
+    const cited = [
+      { slug: 'billing/invoices', title: 'Exporting invoices', collection: 'Billing' },
+    ];
+    await db.insert(schema.messages).values([
+      { id: 'msg_91', conversationId: 'cnv_9', role: 'agent', body: 'One.', citations: cited },
+      { id: 'msg_92', conversationId: 'cnv_9', role: 'agent', body: 'Two.', citations: cited },
+      // Older than the window, and a message that is not the agent's: neither counts.
+      {
+        id: 'msg_93',
+        conversationId: 'cnv_9',
+        role: 'agent',
+        body: 'Old.',
+        citations: cited,
+        createdAt: new Date(Date.now() - 45 * 86_400_000),
+      },
+      { id: 'msg_94', conversationId: 'cnv_9', role: 'customer', body: 'Hi.', citations: cited },
+    ]);
+    expect(await body('/knowledge')).toContain('>Cited 2 times</span>');
+  });
+
+  it('opens every collection of a short list, and the first two of a long one', async () => {
+    const short = await body('/knowledge');
+    expect(short).toMatch(/<details class="db-kb__group" data-remember="kb:Billing" open>/);
+    await indexArticles(
+      db,
+      ['Alpha', 'Beta', 'Gamma'].flatMap((collection) =>
+        [1, 2, 3, 4, 5].map((n) =>
+          article({
+            slug: `${collection.toLowerCase()}/a${n}`,
+            collection,
+            title: `${collection} ${n}`,
+            body: 'Body.',
+          }),
+        ),
+      ),
+    );
+    const long = await body('/knowledge');
+    const open = [...long.matchAll(/data-remember="kb:([^"]+)"( open)?>/g)].map(
+      (m) => `${m[1]}${m[2] ? ' open' : ''}`,
+    );
+    expect(open).toEqual(['Alpha open', 'Beta open', 'Gamma']);
+    // A search shows what it found, wherever it is, and remembers no folds.
+    const found = await body('/knowledge?q=Gamma');
+    expect(found).toContain('Gamma 3');
+    expect(found).not.toContain('data-remember=');
   });
 
   it('says the repo is the source of truth, and that the editor writes to it', async () => {
@@ -536,6 +600,7 @@ describe('roadmap', () => {
       title: 'Bulk export',
       body: 'For big accounts.',
       status: 'planned',
+      roadmap: 'rmb_public',
     });
     expect(created.status).toBe(303);
 
@@ -548,6 +613,139 @@ describe('roadmap', () => {
 
     page = await body('/roadmap');
     expect(page).toContain('Shipped');
+  });
+
+  it("shows each card's tracked item and sends selected cards to the host's tracker", async () => {
+    await post('/roadmap/boards/new', { name: 'Q1 plan', visibility: 'internal' });
+    const plan = (await db.select().from(schema.roadmaps)).find((r) => r.name === 'Q1 plan')!.id;
+    for (const title of ['Bulk export', 'Dark mode'])
+      await post('/roadmap/new', { title, status: 'planned', roadmap: plan });
+    const items = await db.select().from(schema.roadmapItems);
+    const bulk = items.find((i) => i.title === 'Bulk export')!;
+    const dark = items.find((i) => i.title === 'Dark mode')!;
+    const tracked: string[][] = [];
+    const host = createDashboard({
+      db,
+      basePath: BASE,
+      isAdmin: () => true,
+      roadmapTracking: {
+        noun: 'issue',
+        newHref: (id) => `https://app.test/#issues?new=1&roadmap=${id}`,
+        links: () => ({
+          [bulk.id]: {
+            label: 'In progress',
+            tone: 'info',
+            assignee: 'Sam Whitaker',
+            href: 'https://app.test/#issues?issue=is_1',
+          },
+        }),
+        track: async (_request, ids) => {
+          tracked.push(ids);
+          return { done: ids.length };
+        },
+      },
+    });
+    const page = await (await host(new Request(`${ORIGIN}${BASE}/roadmap?roadmap=${plan}`))).text();
+    expect(page).toContain('Issue · In progress');
+    expect(page).toContain('href="https://app.test/#issues?issue=is_1" target="_top"');
+    expect(page).toContain('aria-label="Assigned to Sam Whitaker">SW<');
+    expect(page).toContain(`form="db-track-form" name="ids" value="${dark.id}"`);
+    expect(page).not.toContain(`name="ids" value="${bulk.id}"`);
+    expect(page).toContain('Track as issues');
+    expect(page).toContain(
+      `href="https://app.test/#issues?new=1&amp;roadmap=${plan}" target="_top"`,
+    );
+
+    const sent = await host(
+      new Request(`${ORIGIN}${BASE}/roadmap/track`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams([
+          ['from', plan],
+          ['ids', dark.id],
+          ['ids', dark.id],
+        ]),
+      }),
+    );
+    expect(sent.status).toBe(303);
+    expect(tracked).toEqual([[dark.id]]);
+    const back = sent.headers.get('location')!;
+    expect(back).toContain('tracked=1');
+    expect(await (await host(new Request(`${ORIGIN}${back}`))).text()).toContain(
+      '1 card is now tracked as an issue.',
+    );
+    // The public roadmap never shows tracked work, and sends nothing.
+    await post('/roadmap/new', {
+      title: 'Slack threads',
+      status: 'planned',
+      roadmap: 'rmb_public',
+    });
+    const publicPage = await (
+      await host(new Request(`${ORIGIN}${BASE}/roadmap?roadmap=rmb_public`))
+    ).text();
+    expect(publicPage).toContain('Slack threads');
+    expect(publicPage).not.toContain('Track as issue');
+    expect(publicPage).not.toContain('Issue ·');
+    // Without a tracker, cards carry no tracking controls.
+    expect(await body('/roadmap')).not.toContain('Track as issue');
+  });
+
+  it('keeps several roadmaps, each marked public or internal, with one public at a time', async () => {
+    // The first roadmap is the public one customers already saw.
+    let page = await body('/roadmap');
+    expect(page).toContain('Public roadmap');
+    expect(page).toContain('db-vis--public');
+
+    const made = await post('/roadmap/boards/new', { name: 'Development', visibility: 'internal' });
+    expect(made.status).toBe(303);
+    const development = (await db.select().from(schema.roadmaps)).find(
+      (r) => r.name === 'Development',
+    )!;
+    expect(development.visibility).toBe('internal');
+
+    // Add item opens inside a roadmap: no picker, it says where the item goes and who sees it.
+    const form = await body(`/roadmap/new?roadmap=${development.id}`);
+    expect(form).toContain(`name="roadmap" value="${development.id}"`);
+    expect(form).toContain('Add to Development');
+    expect(form).toContain('Only your team sees it.');
+    expect(form).not.toContain('type="radio"');
+    expect(
+      (await post('/roadmap/new', { title: 'Split worker queues', status: 'planned', roadmap: '' }))
+        .status,
+    ).toBe(400);
+    await post('/roadmap/new', {
+      title: 'Split worker queues',
+      status: 'planned',
+      roadmap: development.id,
+    });
+    page = await body(`/roadmap?roadmap=${development.id}`);
+    expect(page).toContain('Split worker queues');
+    expect(page).toContain('Only your team sees this roadmap.');
+    expect(await body('/roadmap')).not.toContain('Split worker queues');
+
+    // The switch makes it public, and the old public roadmap internal.
+    await post(`/roadmap/boards/${development.id}`, { action: 'visibility', visibility: 'public' });
+    const after = await db.select().from(schema.roadmaps);
+    expect(after.filter((r) => r.visibility === 'public').map((r) => r.id)).toEqual([
+      development.id,
+    ]);
+
+    // An item moves to another roadmap from its card.
+    const item = (await db.select().from(schema.roadmapItems))[0]!;
+    await post('/roadmap', {
+      id: item.id,
+      status: 'planned',
+      roadmap: 'rmb_public',
+      from: development.id,
+    });
+    expect((await db.select().from(schema.roadmapItems))[0]?.roadmapId).toBe('rmb_public');
+
+    // Rename, then delete one; the last one stays.
+    await post(`/roadmap/boards/${development.id}`, { action: 'rename', name: 'Dev tracking' });
+    expect((await db.select().from(schema.roadmaps)).map((r) => r.name)).toContain('Dev tracking');
+    await post(`/roadmap/boards/${development.id}`, { action: 'delete' });
+    await post('/roadmap/boards/rmb_public', { action: 'delete' });
+    expect(await db.select().from(schema.roadmaps)).toHaveLength(1);
   });
 
   it('refuses an item with no title without losing its detail or selected lane', async () => {
@@ -629,6 +827,22 @@ describe('settings', () => {
     expect(page).toContain('data-patch="product.name"');
   });
 
+  it('offers the time zone and the language as pickers, keeping what was saved', async () => {
+    const page = await body('/settings');
+    expect(page).toContain(
+      '<select class="db-select" name="timezone" data-patch="product.timezone">',
+    );
+    expect(page).toContain('<option value="UTC" selected>UTC</option>');
+    expect(page).toContain('<option value="Europe/London">Europe/London</option>');
+    expect(page).toContain('<option value="America/New_York">America/New York</option>');
+    expect(page).toContain('<select class="db-select" name="locale" data-patch="product.locale">');
+    expect(page).toContain('English (United Kingdom)');
+    // A value typed before the pickers existed is still a choice, so opening the page keeps it.
+    const { localeChoices, timeZoneChoices } = await import('../src/pages/locale-choices.js');
+    expect(localeChoices('cy-GB')[0]).toEqual({ value: 'cy-GB', label: 'Welsh (United Kingdom)' });
+    expect(timeZoneChoices('Mars/Olympus')[0]?.value).toBe('Mars/Olympus');
+  });
+
   it('says plainly that the open source build sends no email', async () => {
     expect(await body('/settings')).toContain('sends no email at all');
   });
@@ -696,6 +910,28 @@ describe('settings', () => {
     expect(await body('/playbook')).toContain('Be brief.');
   });
 
+  it('offers the house rules library on the playbook, and adds one to the draft unsaved', async () => {
+    const instructionsPage = await body('/playbook?file=instructions');
+    expect(instructionsPage).not.toContain('Add from library');
+    const page = await body('/playbook?file=playbook');
+    expect(page).toContain('Add from library');
+    expect(page).toContain('name="template" value="refund-requests"');
+    expect(page).toContain('Never promise roadmap dates');
+
+    const added = await post('/playbook', {
+      file: 'playbook',
+      content: '# Playbook\r\n\r\n- Be brief.',
+      template: 'angry-customer',
+    });
+    expect(added.status).toBe(200);
+    const html = await added.text();
+    expect(html).toContain('Added Angry customer: hand to a person fast at the end.');
+    expect(html).toContain('- Be brief.\n\n## Upset or angry customers');
+    // Nothing was written: the install has no playbook write hook, and adding never saves.
+    expect(html).not.toContain('Save this file in your repo');
+    expect(html).toContain('data-helpwell-dirty');
+  });
+
   it('lists the six agent tools', async () => {
     const page = await body('/settings?tab=agent');
     for (const tool of [
@@ -712,8 +948,8 @@ describe('settings', () => {
 
   it('shows widget display rules with an exclude list', async () => {
     const page = await body('/settings?tab=widget');
-    expect(page).toContain('Never show on');
-    expect(page).toContain('data-patch="widget.displayRules.exclude"');
+    expect(page).toContain('Never on these pages');
+    expect(page).toContain('data-patch="widget.displayRules.exclude" data-patch-type="json"');
   });
 
   it('runs housekeeping', async () => {
@@ -932,7 +1168,7 @@ describe('hardening', () => {
     expect(await created.text()).toContain('Pick a lane from the list.');
     expect(await db.select().from(schema.roadmapItems)).toHaveLength(0);
 
-    await post('/roadmap/new', { title: 'Bulk export', status: 'planned' });
+    await post('/roadmap/new', { title: 'Bulk export', status: 'planned', roadmap: 'rmb_public' });
     const id = (await db.select().from(schema.roadmapItems))[0]?.id as string;
     const moved = await post('/roadmap', { id, status: 'whatever' });
     expect(moved.status).toBe(400);
@@ -1003,8 +1239,9 @@ describe('settings controls', () => {
       'data-patch="agent.abuse.blockedDomains" data-patch-type="list"',
     );
     const widget = await body('/settings?tab=widget');
-    expect(widget).toContain('data-patch="widget.displayRules.include" data-patch-type="list"');
-    expect(widget).toContain('data-patch="widget.displayRules.exclude" data-patch-type="list"');
+    // The widget's page rules are edited as rows in words and saved as one JSON list.
+    expect(widget).toContain('data-patch="widget.displayRules.include" data-patch-type="json"');
+    expect(widget).toContain('data-patch="widget.displayRules.exclude" data-patch-type="json"');
     expect(await body('/settings?tab=changelog')).toContain(
       'data-patch="changelog.categories" data-patch-type="list"',
     );
@@ -1030,7 +1267,9 @@ describe('settings controls', () => {
       'confetti',
       'image',
     ]) {
-      expect(page).toContain(`<option value="${pattern}"`);
+      expect(page).toContain(
+        `name="pattern" value="${pattern}" data-patch="widget.appearance.pattern"`,
+      );
     }
     expect(page).toContain('data-patch="widget.appearance.patternImageUrl"');
   });
@@ -1047,6 +1286,12 @@ describe('settings controls', () => {
     expect(page).toContain('data-patch="helpCenter.sitemap"');
     expect(page).toContain('data-patch="helpCenter.theme.background"');
     expect(page).toContain('data-patch="helpCenter.theme.headlineFont"');
+    // The theme picker, before the layouts, with its script served as a file.
+    expect(page).toContain('data-setting="helpCenter.design"');
+    expect(page.indexOf('data-setting="helpCenter.design"')).toBeLessThan(
+      page.indexOf('data-setting="helpCenter.layout"'),
+    );
+    expect(page).toMatch(/_assets\/theme-picker\.[0-9a-f]{12}\.js/);
   });
 });
 

@@ -72,6 +72,17 @@ export function foldedCard(
 }
 
 /**
+ * Settings most people never need, folded away behind one line that says what
+ * is inside: a title, that line and a chevron, opening in place.
+ */
+export function advancedCard(title: string, summary: string, ...body: (RawHtml | null)[]): RawHtml {
+  return html`<details class="db-card wg-advanced">
+  <summary><span class="wg-advanced__title">${title}</span><span class="wg-advanced__sum">${summary}</span>${raw(icon('chevron', 15))}</summary>
+  <div class="wg-advanced__body">${join(body)}</div>
+</details>`;
+}
+
+/**
  * The tinted strip under a card. Exactly one element, never a stack — a second
  * one reads as a second card rather than a footnote on the first.
  */
@@ -168,17 +179,51 @@ export function button(
     type?: 'submit' | 'button';
     name?: string;
     value?: string;
+    /** A link that leaves the frame for the host's own page. */
+    top?: boolean;
   } = {},
 ): RawHtml {
   const cls = `db-btn${options.tone === 'primary' ? ' db-btn--primary' : options.tone === 'danger' ? ' db-btn--danger' : ''}`;
   const inner = html`${options.glyph ? raw(icon(options.glyph, 15)) : null}<span>${label}</span>`;
 
   if (options.href) {
-    return html`<a class="${cls}" href="${raw(safeHref(options.href))}">${inner}</a>`;
+    return html`<a class="${cls}" href="${raw(safeHref(options.href))}"${options.top ? raw(' target="_top"') : null}>${inner}</a>`;
   }
   return html`<button class="${cls}" type="${options.type ?? 'submit'}"${
     options.name ? html` name="${options.name}"` : null
   }${options.value ? html` value="${options.value}"` : null}>${inner}</button>`;
+}
+
+const DOTS =
+  '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>';
+
+/**
+ * A row's "..." menu: the actions that would otherwise repeat as buttons on
+ * every row. It is a <details>, so it opens without script; the page script
+ * closes it on a click elsewhere and on Escape.
+ */
+export function rowMenu(label: string, items: (RawHtml | null)[]): RawHtml {
+  return html`<details class="db-more" data-menu>
+  <summary class="db-more__toggle" aria-label="${label}">${raw(DOTS)}</summary>
+  <div class="db-more__list">${join(items.filter((item) => item !== null))}</div>
+</details>`;
+}
+
+/** A link in a row menu. */
+export function menuLink(label: string, href: string, glyph?: string): RawHtml {
+  return html`<a class="db-more__item" href="${raw(safeHref(href))}">${glyph ? raw(icon(glyph, 15)) : null}<span>${label}</span></a>`;
+}
+
+/** An action in a row menu: a one-button form that posts `action`, asking first when told to. */
+export function menuAction(
+  label: string,
+  options: { href: string; action: string; glyph?: string; confirm?: string; danger?: boolean },
+): RawHtml {
+  return html`<form method="post" action="${raw(safeHref(options.href))}"${
+    options.confirm ? html` data-confirm="${options.confirm}"` : null
+  }><input type="hidden" name="action" value="${options.action}"><button type="submit" class="db-more__item${
+    options.danger ? ' db-more__item--danger' : ''
+  }">${options.glyph ? raw(icon(options.glyph, 15)) : null}<span>${label}</span></button></form>`;
 }
 
 /** A segmented control built from links, so each option has a real URL. */
@@ -357,11 +402,21 @@ export function meter(label: string, value: number): RawHtml {
 }
 
 /** A labelled toggle that saves itself. */
-export function toggle(title: string, hint: string, checked: boolean, patch: string): RawHtml {
-  return html`<label class="db-switch">
-  <input type="checkbox"${checked ? raw(' checked') : null} data-patch="${patch}">
+/**
+ * A switch that saves `patch`. `locked` names why it cannot be changed here
+ * (a host's plan, say): it then shows on and disabled, with that note.
+ */
+export function toggle(
+  title: string,
+  hint: string | RawHtml,
+  checked: boolean,
+  patch: string,
+  locked?: string | null,
+): RawHtml {
+  return html`<label class="db-switch"${locked ? raw(' data-locked') : null}>
+  <input type="checkbox"${checked || locked ? raw(' checked') : null}${locked ? raw(' disabled') : html` data-patch="${patch}"`}>
   <span class="db-switch__text">
-    <span class="db-switch__title">${title}</span>
+    <span class="db-switch__title">${title}${locked ? html`<span class="db-switch__lock">${locked}</span>` : null}</span>
     <span class="db-switch__hint" style="display:block">${hint}</span>
   </span>
 </label>`;

@@ -36,6 +36,7 @@ const PATHS = {
   // actions and states
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
   close: '<path d="M6 6 18 18M18 6 6 18"/>',
   back: '<path d="M15 5 8 12l7 7"/>',
   chevron: '<path d="m9 5 7 7-7 7"/>',
@@ -67,6 +68,7 @@ const PATHS = {
     '<path d="M3.5 13h4l1.5 3h6l1.5-3h4"/><path d="M5.6 5h12.8l2.1 8v5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5v-5Z"/>',
   sparkle: '<path d="M12 3.5 13.7 9l5.5 1.7-5.5 1.8L12 18l-1.7-5.5L4.8 10.7 10.3 9 12 3.5Z"/>',
   filter: '<path d="M3 5.5h18"/><path d="M6.5 12h11"/><path d="M10 18.5h4"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/>',
   spend:
     '<circle cx="12" cy="12" r="9"/><path d="M14.5 9.2A2.8 2.8 0 0 0 12 8c-1.6 0-2.6.8-2.6 2s1 1.8 2.6 2 2.6.8 2.6 2-1 2-2.6 2a2.8 2.8 0 0 1-2.5-1.2"/><path d="M12 6.2v1.8M12 16v1.8"/>',

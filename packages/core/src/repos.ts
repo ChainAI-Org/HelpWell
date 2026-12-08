@@ -141,11 +141,29 @@ export * from './repos/forms.js';
 export {
   type ChecklistState,
   checklistState,
+  type IdentitySighting,
+  identitySighting,
+  noteIdentity,
   noteWidgetSeen,
   updateChecklistState,
   type WidgetSighting,
   widgetSighting,
 } from './repos/install-state.js';
+export {
+  adoptPageViews,
+  type CurrentPage,
+  cleanPageUrl,
+  deletePageViews,
+  LIVE_FOR_MS,
+  leavePage,
+  type PageView,
+  recordPageView,
+  touchPageView,
+  VISIT_GAP_MS,
+  type Visit,
+  type VisitorPages,
+  visitorPages,
+} from './repos/page-views.js';
 export {
   type ArticleStat,
   articlePerformance,
@@ -166,15 +184,25 @@ export {
   topTopics,
 } from './repos/reports.js';
 export {
+  createRoadmap,
+  deleteRoadmap,
   deleteRoadmapItem,
   getRoadmap,
+  getRoadmapItem,
+  isRoadmapVisibility,
+  listRoadmaps,
+  moveRoadmapItem,
+  publicRoadmapId,
   ROADMAP_STATUSES,
+  ROADMAP_VISIBILITIES,
   type RoadmapBoard,
   type RoadmapCard,
+  type RoadmapSummary,
   type SubmitIdeaInput,
   setRoadmapStatus,
   submitIdea,
   toggleVote,
+  updateRoadmap,
   updateRoadmapItem,
 } from './repos/roadmap.js';
 export * from './segments/index.js';

@@ -101,6 +101,8 @@ export const conversations = hw.table(
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     /** Migration 0007: when the visitor passed the bot check, once per conversation. */
     botVerifiedAt: timestamp('bot_verified_at', { withTimezone: true }),
+    /** Migration 0017: keyed hash of the IP the latest message came from (ip-hash.ts). */
+    ipHash: text('ip_hash'),
   },
   (t) => [
     index('conversations_contact_idx').on(t.contactId),
@@ -150,6 +152,15 @@ export interface MessageSource {
   cited: boolean;
   /** Cited only because the answer follows its wording, not by number. */
   inferred?: boolean;
+  /**
+   * `past`: one of the team's past answers a support extension gave
+   * (`SupportExtension.pastAnswers`), not an article. Its `slug` is empty,
+   * its `title` the question, its `similarity` how closely it matched, and
+   * `pastId` the extension's own id for it, such as the conversation it came
+   * from. Left out, an article.
+   */
+  kind?: 'article' | 'past';
+  pastId?: string;
 }
 
 export const messages = hw.table(
@@ -193,6 +204,22 @@ export const events = hw.table(
     index('events_contact_idx').on(t.contactId, t.createdAt),
     index('events_name_idx').on(t.name, t.createdAt),
   ],
+);
+
+/** 0015: each page a visitor opened, grouped into visits (repos/page-views.ts). */
+export const pageViews = hw.table(
+  'page_views',
+  {
+    id: text('id').primaryKey(),
+    contactId: text('contact_id').notNull(),
+    sessionId: text('session_id').notNull(),
+    url: text('url').notNull(),
+    title: text('title'),
+    viewedAt: timestamp('viewed_at', { withTimezone: true }).defaultNow().notNull(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).defaultNow().notNull(),
+    leftAt: timestamp('left_at', { withTimezone: true }),
+  },
+  (t) => [index('page_views_contact_idx').on(t.contactId, t.viewedAt)],
 );
 
 export interface Heading {
@@ -350,6 +377,20 @@ export const changelogReads = hw.table(
 );
 
 export type RoadmapStatus = 'under_review' | 'planned' | 'in_progress' | 'shipped';
+export type RoadmapVisibility = 'public' | 'internal';
+
+/** Migration 0018: several roadmaps; at most one is public, the rest are for the team only. */
+export const roadmaps = hw.table('roadmaps', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  visibility: text('visibility').$type<RoadmapVisibility>().notNull().default('internal'),
+  position: integer('position').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** The roadmap every item made before migration 0018 moved onto. */
+export const FIRST_ROADMAP_ID = 'rmb_public';
 
 export const roadmapItems = hw.table(
   'roadmap_items',
@@ -358,6 +399,8 @@ export const roadmapItems = hw.table(
     title: text('title').notNull(),
     body: text('body'),
     status: text('status').$type<RoadmapStatus>().notNull().default('under_review'),
+    /** Migration 0018: which roadmap the item is on. */
+    roadmapId: text('roadmap_id').notNull().default('rmb_public'),
     changelogEntryId: text('changelog_entry_id'),
     votesCount: integer('votes_count').notNull().default(0),
     createdBy: text('created_by'),
@@ -549,6 +592,23 @@ export const spendLedger = hw.table(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index('spend_day_idx').on(t.day, t.kind)],
+);
+
+/** Migration 0017: visitors kept out of chat (agent/probes.ts). */
+export const visitorBlocks = hw.table(
+  'visitor_blocks',
+  {
+    id: text('id').primaryKey(),
+    contactId: text('contact_id'),
+    ipHash: text('ip_hash'),
+    reason: text('reason').$type<'probe' | 'team'>().notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('visitor_blocks_contact_idx').on(t.contactId),
+    index('visitor_blocks_ip_idx').on(t.ipHash),
+  ],
 );
 
 export const blockedAttempts = hw.table(

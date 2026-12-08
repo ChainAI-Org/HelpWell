@@ -23,46 +23,76 @@ import {
   WEBHOOK_EVENTS as CORE_WEBHOOK_EVENTS,
   githubTokenPromptSpec,
   turnstilePromptSpec,
-  widgetCspPromptSpec,
 } from '@helpwell/core';
-import type { HomeBlock, Settings } from '@helpwell/core/settings';
+import type { Settings } from '@helpwell/core/settings';
 import { widgetMark } from '@helpwell/tokens';
-import { html, icon, join, type RawHtml, raw, safeHref } from '@helpwell/ui';
+import {
+  html,
+  icon,
+  join,
+  mountPath,
+  type RawHtml,
+  raw,
+  safeCssColor,
+  safeHref,
+} from '@helpwell/ui';
 import { clientScript } from '../client/index.js';
 import {
+  advancedCard,
   button,
   card,
   field,
-  foldedCard,
   formatDateTime,
-  jsonSelect,
   notice,
   pill,
   relativeTime,
   secretRow,
   segment,
   select,
-  settingsGroup,
-  subCard,
   textArea,
   textInput,
   toggle,
 } from '../components.js';
 import { configOnlyCard } from '../config-only.js';
 import { byMode, managedContent } from '../content-mode.js';
-import { type DashboardContext, pageAllowed } from '../layout.js';
+import { type DashboardContext, locked, pageAllowed } from '../layout.js';
 import { modelField, modelPickerAssets } from '../model-picker.js';
 import { setupPromptPanel } from '../setup-prompt.js';
+import { changelogPreview, roadmapPreview } from './changelog-preview.js';
+import { layoutPicker } from './help-center-layouts.js';
+import { themePicker } from './help-center-themes.js';
+import { localeChoices, timeZoneChoices } from './locale-choices.js';
 import type { WebhookDeliveryRow } from './webhooks.js';
+import {
+  type Stage,
+  stagesMarkup,
+  statusTab,
+  type WidgetCatalog,
+  widgetTab,
+} from './widget-settings.js';
+
+const HELP_CENTER_STAGES: Stage[] = [
+  { id: 'look', title: 'Look', summary: 'Color, style, layout', glyph: 'appearance' },
+  { id: 'shows', title: 'What it shows', summary: 'Search, agent, ratings', glyph: 'eye' },
+  { id: 'colors', title: 'Colors', summary: 'Background, hero, dark mode', glyph: 'sparkle' },
+];
 
 export type { WebhookDeliveryRow } from './webhooks.js';
 
-export type SettingsTab = 'general' | 'agent' | 'widget' | 'knowledge' | 'changelog' | 'data';
+export type SettingsTab =
+  | 'general'
+  | 'agent'
+  | 'widget'
+  | 'status'
+  | 'knowledge'
+  | 'changelog'
+  | 'data';
 
 export const SETTINGS_TABS: { key: SettingsTab; label: string }[] = [
   { key: 'general', label: 'General' },
   { key: 'agent', label: 'AI agent' },
   { key: 'widget', label: 'Widget' },
+  { key: 'status', label: 'Status page' },
   { key: 'knowledge', label: 'Help center' },
   { key: 'changelog', label: 'Changelog' },
   { key: 'data', label: 'Data' },
@@ -87,6 +117,7 @@ export function settingsPage(
   settings: Settings,
   tab: SettingsTab,
   secrets: SecretStatus,
+  catalog?: WidgetCatalog,
 ): RawHtml {
   const base = `${context.basePath}/settings`;
 
@@ -101,7 +132,7 @@ export function settingsPage(
   )}
 </div>
 
-${tabBody(context, settings, tab, secrets)}
+${tabBody(context, settings, tab, secrets, catalog)}
 ${configOnlyCard(tab, context)}`;
 }
 
@@ -110,6 +141,7 @@ function tabBody(
   settings: Settings,
   tab: SettingsTab,
   secrets: SecretStatus,
+  catalog?: WidgetCatalog,
 ): RawHtml {
   switch (tab) {
     case 'general':
@@ -117,9 +149,11 @@ function tabBody(
     case 'agent':
       return agentTab(context, settings, secrets);
     case 'widget':
-      return widgetTab(context, settings);
+      return widgetTab(context, settings, catalog);
+    case 'status':
+      return statusTab(context, settings);
     case 'knowledge':
-      return knowledgeTab(settings);
+      return knowledgeTab(context, settings);
     case 'changelog':
       return changelogTab(context, settings);
     case 'data':
@@ -132,7 +166,7 @@ function tabBody(
 function generalTab(settings: Settings): RawHtml {
   return card(
     'Your product',
-    'Used in the widget header, page titles and the way the agent talks about you.',
+    'How the widget, page titles and agent name your product.',
     field(
       'Product name',
       textInput('name', settings.product.name, { patch: 'product.name' }),
@@ -144,7 +178,7 @@ function generalTab(settings: Settings): RawHtml {
         patch: 'product.appUrl',
         placeholder: 'https://app.example.com',
       }),
-      'Where "Back to the app" links go, and what a page path the widget reports is resolved against.',
+      'Where "Back to the app" links go.',
     ),
     field(
       'Support email',
@@ -152,24 +186,22 @@ function generalTab(settings: Settings): RawHtml {
         patch: 'product.supportEmail',
         type: 'email',
       }),
-      'Where people can write when the agent cannot help. The widget shows it under an answer the agent could not give and on its Home tab; the help center shows "Contact support" in its footer and when someone says an article did not help. It is a mailto link: people write from their own mail client and you reply from yours, because HelpWell sends no email at all. Leave it empty to show none.',
+      'Shown under an answer the agent could not give and on its Home tab, and as "Contact support" in the help center. A mailto link: HelpWell sends no email at all. Empty: none.',
     ),
     html`<div class="db-grid db-grid--2">
       ${field(
-        'Timezone',
-        textInput('timezone', settings.product.timezone, {
+        'Time zone',
+        select('timezone', settings.product.timezone, timeZoneChoices(settings.product.timezone), {
           patch: 'product.timezone',
-          placeholder: 'Europe/London',
         }),
-        'Dates in the dashboard and the help center are shown in this zone.',
+        'For dates in the dashboard and help center.',
       )}
       ${field(
-        'Locale',
-        textInput('locale', settings.product.locale, {
+        'Language and region',
+        select('locale', settings.product.locale, localeChoices(settings.product.locale), {
           patch: 'product.locale',
-          placeholder: 'en-GB',
         }),
-        'Sets the page language and how dates are written.',
+        'Page language and date format.',
       )}
     </div>`,
   );
@@ -454,605 +486,58 @@ function widgetChecks(context: DashboardContext): RawHtml {
 ${clientScript(context, 'widget-checks')}`;
 }
 
-/* --------------------------------------------------------------- widget */
-
-function widgetTab(context: DashboardContext, settings: Settings): RawHtml {
-  const widget = settings.widget;
-
-  return html`
-${settingsGroup(
-  'wg-home',
-  'Home screen',
-  'What visitors see first when they open the widget. Changes show in the preview as you make them.',
-  subCard(
-    'Greeting',
-    'The words at the top of Home, saved as you type. Leave a box empty to keep the standard words. Use {{ product.name }} for your product name and {{ contact.first_name }} for the visitor’s first name (“there” until your app says who is visiting). The older {product} and {first_name} still work.',
-    html`<div class="db-grid db-grid--2">
-      ${field(
-        'Title',
-        textInput('greetingTitle', widget.greeting.title, {
-          patch: 'widget.greeting.title',
-          placeholder: 'Hi there',
-          maxLength: 80,
-          live: true,
-        }),
-        'Standard: "Hi there", or "Hi Ada" when your app says who is visiting.',
-      )}
-      ${field(
-        'Subtitle',
-        textInput('greetingSubtitle', widget.greeting.subtitle, {
-          patch: 'widget.greeting.subtitle',
-          placeholder: 'How can we help with {{ product.name }}?',
-          maxLength: 160,
-          live: true,
-        }),
-        'Standard: "How can we help with your product?"',
-      )}
-    </div>`,
-  ),
-  subCard(
-    'Tabs',
-    'Turn off what you do not use. One tab left and the tab bar disappears entirely.',
-    toggle(
-      'Home',
-      'Search, your open conversation, and what is new.',
-      widget.tabs.home,
-      'widget.tabs.home',
-    ),
-    toggle(
-      'Messages',
-      'Every conversation this visitor has had.',
-      widget.tabs.messages,
-      'widget.tabs.messages',
-    ),
-    toggle(
-      'Help',
-      'Browse the help center without leaving the page.',
-      widget.tabs.help,
-      'widget.tabs.help',
-    ),
-    toggle(
-      'Updates',
-      'Your changelog, with an unread dot.',
-      widget.tabs.updates,
-      'widget.tabs.updates',
-    ),
-    toggle('Roadmap', 'Vote and suggest.', widget.tabs.roadmap, 'widget.tabs.roadmap'),
-  ),
-  subCard(
-    'Blocks',
-    'What sits under the greeting, top to bottom. Move them, remove them, or add one. Saved as you go.',
-    homeBlocksEditor(context, widget.home.blocks),
-  ),
-  subCard(
-    'Status',
-    'A line on the Home tab saying whether everything is working, so nobody asks what your status page already says.',
-    html`<div class="db-grid db-grid--2">
-    ${field(
-      'Where it comes from',
-      select(
-        'statusMode',
-        widget.status.mode,
-        [
-          { value: 'auto', label: 'My status page' },
-          { value: 'manual', label: 'What I set here' },
-        ],
-        { patch: 'widget.status.mode' },
-      ),
-    )}
-    ${field(
-      'Status page URL',
-      textInput('statusUrl', widget.statusUrl, {
-        patch: 'widget.statusUrl',
-        placeholder: 'https://status.example.com',
-      }),
-      'Atlassian Statuspage, Instatus or Better Stack. Also where the status line links to.',
-    )}
-    ${field(
-      'Status, when set here',
-      select(
-        'statusLevel',
-        widget.status.level,
-        [
-          { value: 'operational', label: 'All systems working' },
-          { value: 'degraded', label: 'Degraded performance' },
-          { value: 'partial_outage', label: 'Partial outage' },
-          { value: 'major_outage', label: 'Major outage' },
-          { value: 'maintenance', label: 'Maintenance' },
-        ],
-        { patch: 'widget.status.level' },
-      ),
-      'Used when the status comes from here.',
-    )}
-    ${field(
-      'Message, when set here',
-      textInput('statusMessage', widget.status.message, {
-        patch: 'widget.status.message',
-        maxLength: 280,
-        placeholder: 'Exports are slow; we are on it.',
-      }),
-      'Up to 280 characters. Leave empty for the standard line for that status.',
-    )}
-  </div>`,
-    html`<p class="db-field__hint" data-check="status" hidden></p>`,
-  ),
-  widgetChecks(context),
-)}
-
-${settingsGroup(
-  'wg-launcher',
-  'Launcher',
-  'The button that opens the widget on your site. It is the HelpWell mark in your accent colour, unless you give it an image of your own.',
-  card(
-    null,
-    null,
-    html`<div class="db-grid db-grid--2">
-    ${field(
-      'Placement',
-      select(
-        'position',
-        widget.position,
-        [
-          { value: 'bottom-right', label: 'Bottom right' },
-          { value: 'bottom-left', label: 'Bottom left' },
-          { value: 'draggable', label: 'Draggable' },
-        ],
-        { patch: 'widget.position' },
-      ),
-      'Draggable starts at the bottom right. Each visitor can drag it anywhere, and it stays where they put it.',
-    )}
-
-    ${field(
-      'Launcher image URL',
-      textInput('launcherIconUrl', widget.appearance.launcherIconUrl ?? '', {
-        patch: 'widget.appearance.launcherIconUrl',
-        placeholder: 'https://example.com/launcher.png',
-      }),
-      'An https image to use instead of the HelpWell mark. Leave empty for the mark.',
-    )}
-  </div>`,
-  ),
-)}
-
-${settingsGroup(
-  'wg-more',
-  'Look and behavior',
-  'How the panel looks, and when and for whom it shows.',
-  subCard(
-    'Look',
-    'How the panel looks. Colours and the logo come from Branding.',
-    html`<div class="db-grid db-grid--2">
-    ${field('Accent', textInput('accent', widget.appearance.accent, { type: 'color', patch: 'widget.appearance.accent' }))}
-    ${field(
-      'Theme',
-      select(
-        'theme',
-        widget.appearance.theme,
-        [
-          { value: 'system', label: 'Follow the visitor' },
-          { value: 'light', label: 'Always light' },
-          { value: 'dark', label: 'Always dark' },
-        ],
-        { patch: 'widget.appearance.theme' },
-      ),
-    )}
-    ${field(
-      'Font',
-      select('font', widget.appearance.font, fontChoices(widget.appearance.font), {
-        patch: 'widget.appearance.font',
-      }),
-    )}
-    ${field(
-      'Bubble shape',
-      select(
-        'bubbleStyle',
-        widget.appearance.bubbleStyle,
-        [
-          { value: 'rounded', label: 'Rounded' },
-          { value: 'soft', label: 'Soft' },
-          { value: 'square', label: 'Square' },
-        ],
-        { patch: 'widget.appearance.bubbleStyle' },
-      ),
-    )}
-    ${field(
-      'Header pattern',
-      select(
-        'pattern',
-        widget.appearance.pattern,
-        [
-          { value: 'none', label: 'None' },
-          { value: 'waves', label: 'Waves' },
-          { value: 'dots', label: 'Dots' },
-          { value: 'grid', label: 'Grid' },
-          { value: 'diagonal', label: 'Diagonal' },
-          { value: 'noise', label: 'Noise' },
-          { value: 'confetti', label: 'Confetti' },
-          { value: 'image', label: 'An image' },
-        ],
-        { patch: 'widget.appearance.pattern' },
-      ),
-    )}
-    ${field(
-      'Pattern image URL',
-      textInput('patternImageUrl', widget.appearance.patternImageUrl ?? '', {
-        patch: 'widget.appearance.patternImageUrl',
-        placeholder: 'https://example.com/header.png',
-      }),
-      'Used when the header pattern is "An image".',
-    )}
-    ${field(
-      'Corner radius',
-      textInput('radius', String(widget.appearance.radius), {
-        type: 'number',
-        min: 0,
-        max: 32,
-        patch: 'widget.appearance.radius',
-      }),
-      'Pixels, 0 to 32.',
-    )}
-  </div>`,
-  ),
-  subCard(
-    'Media',
-    'YouTube, Vimeo, Loom and Wistia links in answers and articles.',
-    toggle(
-      'Play videos in the widget',
-      "Off, a video shows as a card that opens the player. On, it plays in the panel, loading nothing from the provider until the visitor clicks. Your site's Content-Security-Policy then has to allow the players.",
-      widget.media.inlineVideo,
-      'widget.media.inlineVideo',
-    ),
-    setupPromptPanel(
-      'widget-csp',
-      widgetCspPromptSpec({
-        productName: settings.product.name,
-        apiPath: context.apiPath,
-        inlineVideo: widget.media.inlineVideo,
-        botCheck: settings.agent.abuse.botCheck === 'turnstile',
-      }),
-    ),
-  ),
-  subCard(
-    'Where it shows',
-    'Glob rules. `*` matches inside a path segment, `**` across them. Exclude wins over include, so a checkout page stays clean.',
-    field(
-      'Show on',
-      textInput('include', widget.displayRules.include.join(', '), {
-        patch: 'widget.displayRules.include',
-        patchType: 'list',
-        placeholder: '**',
-      }),
-      'Comma separated.',
-    ),
-    field(
-      'Never show on',
-      textInput('exclude', widget.displayRules.exclude.join(', '), {
-        patch: 'widget.displayRules.exclude',
-        patchType: 'list',
-        placeholder: '/checkout/**, /login',
-      }),
-      'Comma separated.',
-    ),
-    html`<div class="db-grid db-grid--2">
-    ${field(
-      'Who sees it',
-      select(
-        'audience',
-        widget.displayRules.audience,
-        [
-          { value: 'all', label: 'Everyone' },
-          { value: 'identified', label: 'Signed-in people only' },
-          { value: 'anonymous', label: 'Anonymous visitors only' },
-        ],
-        { patch: 'widget.displayRules.audience' },
-      ),
-    )}
-    ${field(
-      'On which devices',
-      jsonSelect(
-        'devices',
-        widget.displayRules.devices,
-        [
-          { value: ['desktop', 'mobile'], label: 'Desktop and mobile' },
-          { value: ['desktop'], label: 'Desktop only' },
-          { value: ['mobile'], label: 'Mobile only' },
-        ],
-        'widget.displayRules.devices',
-      ),
-    )}
-  </div>`,
-  ),
-  subCard(
-    'Before a chat starts',
-    'A catch-all for visitors your app could not identify. Call identify() and nobody ever sees this.',
-    html`<div class="db-grid db-grid--2">
-    ${field(
-      'Ask for details',
-      select(
-        'when',
-        widget.preChat.when,
-        [
-          { value: 'never', label: 'Never' },
-          { value: 'unknown_only', label: 'Only when we do not know who they are' },
-        ],
-        { patch: 'widget.preChat.when' },
-      ),
-    )}
-    ${field(
-      'When to ask',
-      select(
-        'timing',
-        widget.preChat.timing,
-        [
-          { value: 'before', label: 'Before the first message' },
-          { value: 'after', label: 'After the first answer, from the agent' },
-        ],
-        { patch: 'widget.preChat.timing' },
-      ),
-    )}
-    ${field(
-      'What to ask for',
-      jsonSelect(
-        'fields',
-        widget.preChat.fields,
-        [
-          { value: ['email', 'name'], label: 'Email and name' },
-          { value: ['email'], label: 'Email only' },
-          { value: ['name'], label: 'Name only' },
-        ],
-        'widget.preChat.fields',
-      ),
-    )}
-  </div>`,
-    toggle(
-      'Email is required',
-      'Refuse to start without one.',
-      widget.preChat.requireEmail,
-      'widget.preChat.requireEmail',
-    ),
-    field(
-      'Consent line',
-      textInput('consentLine', widget.preChat.consentLine, { patch: 'widget.preChat.consentLine' }),
-    ),
-  ),
-)}
-
-${foldedCard(
-  'wg-advanced',
-  'Advanced placement',
-  'Distance from the side and the bottom, and stacking order.',
-  html`<div class="db-grid db-grid--2">
-    ${field(
-      'Distance from the side',
-      textInput('offsetX', String(widget.offset.x), { type: 'number', patch: 'widget.offset.x' }),
-      'Pixels.',
-    )}
-    ${field(
-      'Distance from the bottom',
-      textInput('offsetY', String(widget.offset.y), { type: 'number', patch: 'widget.offset.y' }),
-      'Pixels. Raise it to clear a cookie bar or a chat bubble of your own.',
-    )}
-    ${field(
-      'Stacking order',
-      textInput('zIndex', String(widget.zIndex), { type: 'number', patch: 'widget.zIndex' }),
-      'The CSS z-index. Lower it if the widget covers one of your own overlays.',
-    )}
-  </div>`,
-)}`;
-}
-
-const FONTS = ['Plus Jakarta Sans', 'Inter', 'Geist', 'DM Sans', 'Manrope'];
-
-/** The offered fonts, plus the saved one when a config file named another. */
-function fontChoices(current: string): { value: string; label: string }[] {
-  const names = FONTS.includes(current) || !current ? FONTS : [current, ...FONTS];
-  return names.map((name) => ({ value: name, label: name }));
-}
-
-/* ------------------------------------------------------ home block editor */
-
-const BLOCK_LABELS: Record<HomeBlock['type'], { label: string; hint: string }> = {
-  search: { label: 'Search', hint: 'A search box for the help center.' },
-  conversation: { label: 'Your conversation', hint: 'The open conversation, while there is one.' },
-  newConversation: { label: 'Start a conversation', hint: 'The button that opens a new chat.' },
-  articles: { label: 'Articles', hint: 'A short list of articles.' },
-  updates: { label: "What's new", hint: 'Your latest changelog entries.' },
-  status: { label: 'Status', hint: 'The status line, from the Status settings below.' },
-  links: { label: 'Links', hint: 'A list of links of your own.' },
-  card: { label: 'Card', hint: 'A title, some Markdown, an image and a button.' },
-  form: { label: 'Form', hint: 'A form, drawn by whatever registered it with the widget.' },
-};
-
-/** A new block of each kind, with the schema's defaults filled in. */
-const NEW_BLOCKS: Record<HomeBlock['type'], HomeBlock> = {
-  search: { type: 'search' },
-  conversation: { type: 'conversation' },
-  newConversation: { type: 'newConversation' },
-  articles: { type: 'articles', title: 'Popular articles', collection: '', slugs: [], limit: 5 },
-  updates: { type: 'updates', title: "What's new", count: 3 },
-  status: { type: 'status' },
-  links: { type: 'links', title: '', items: [] },
-  card: { type: 'card', title: '', body: '', image: '', cta: { label: '', url: '' } },
-  form: { type: 'form', formId: '' },
-};
-
-/**
- * An ordered list editor for `widget.home.blocks`. The rows are plain markup;
- * a small script keeps a hidden input's JSON in step with them and fires a
- * change on it, which the island saves like any other control.
- */
-function homeBlocksEditor(context: DashboardContext, blocks: HomeBlock[]): RawHtml {
-  const id = 'db-home-blocks';
-  return html`<div class="db-blocks" data-blocks="${id}">
-  <input type="hidden" id="${id}" value="${JSON.stringify(blocks)}" data-patch="widget.home.blocks" data-patch-type="json">
-  <ol class="db-blocks__list">${join(blocks.map((block) => blockRow(block)))}</ol>
-  ${
-    blocks.length === 0
-      ? html`<p class="db-muted db-blocks__empty">No blocks: the Home tab shows only its header.</p>`
-      : null
-  }
-  <div class="db-blocks__add">
-    ${select(
-      'newBlock',
-      'articles',
-      (Object.keys(BLOCK_LABELS) as HomeBlock['type'][]).map((type) => ({
-        value: type,
-        label: BLOCK_LABELS[type].label,
-      })),
-    )}
-    <button type="button" class="db-btn" data-block-add>${raw(icon('plus', 15))}<span>Add block</span></button>
-  </div>
-  ${join(
-    (Object.keys(NEW_BLOCKS) as HomeBlock['type'][]).map(
-      (type) =>
-        html`<template data-block-template="${type}">${blockRow(NEW_BLOCKS[type])}</template>`,
-    ),
-  )}
-</div>
-${homeBlocksScript(context)}`;
-}
-
-function blockRow(block: HomeBlock): RawHtml {
-  const meta = BLOCK_LABELS[block.type];
-  return html`<li class="db-blocks__row" data-block="${JSON.stringify(block)}">
-  <div class="db-blocks__head">
-    <span class="db-blocks__name">${meta.label}</span>
-    <span class="db-blocks__hint">${meta.hint}</span>
-    <span class="db-blocks__moves">
-      <button type="button" class="db-iconbtn" data-block-move="up" aria-label="Move ${meta.label} up">${raw(icon('arrowUp', 14))}</button>
-      <button type="button" class="db-iconbtn db-iconbtn--down" data-block-move="down" aria-label="Move ${meta.label} down">${raw(icon('arrowUp', 14))}</button>
-      <button type="button" class="db-iconbtn" data-block-move="remove" aria-label="Remove ${meta.label}">${raw(icon('close', 14))}</button>
-    </span>
-  </div>
-  ${blockFields(block)}
-</li>`;
-}
-
-function blockField(label: string, key: string, value: string, kind = 'text'): RawHtml {
-  return html`<label class="db-field"><span class="db-field__label">${label}</span><input class="db-input" data-field="${key}" data-kind="${kind}" value="${value}"${
-    kind === 'number' ? raw(' type="number"') : null
-  }></label>`;
-}
-
-function blockFields(block: HomeBlock): RawHtml | null {
-  switch (block.type) {
-    case 'articles':
-      return html`<div class="db-grid db-grid--2">
-        ${blockField('Title', 'title', block.title)}
-        ${blockField('Collection', 'collection', block.collection)}
-        ${blockField('Or these slugs', 'slugs', block.slugs.join(', '), 'list')}
-        ${blockField('How many', 'limit', String(block.limit), 'number')}
-      </div>`;
-    case 'updates':
-      return html`<div class="db-grid db-grid--2">
-        ${blockField('Title', 'title', block.title)}
-        ${blockField('How many', 'count', String(block.count), 'number')}
-      </div>`;
-    case 'links':
-      return html`${blockField('Title', 'title', block.title)}
-      <label class="db-field"><span class="db-field__label">Links, one per line: label | URL | icon</span><textarea class="db-textarea" rows="3" data-field="items" data-kind="links">${block.items
-        .map((item) => [item.label, item.url, item.icon].filter(Boolean).join(' | '))
-        .join('\n')}</textarea></label>`;
-    case 'card':
-      return html`<div class="db-grid db-grid--2">
-        ${blockField('Title', 'title', block.title)}
-        ${blockField('Image URL', 'image', block.image)}
-        ${blockField('Button label', 'cta.label', block.cta.label)}
-        ${blockField('Button URL', 'cta.url', block.cta.url)}
-      </div>
-      <label class="db-field"><span class="db-field__label">Body (Markdown)</span><textarea class="db-textarea" rows="3" data-field="body" data-kind="text">${block.body}</textarea></label>`;
-    case 'form':
-      return blockField('Form id', 'formId', block.formId);
-    default:
-      return null;
-  }
-}
-
-/** The block list's behaviour: client/settings.ts, served as a file. */
-function homeBlocksScript(context: DashboardContext): RawHtml {
-  return clientScript(context, 'home-blocks');
-}
-
 /* ------------------------------------------------------------ knowledge */
 
-function knowledgeTab(settings: Settings): RawHtml {
+/**
+ * The help center's look: theme, layout, what it shows and colors. Changes here are a draft until
+ * "Publish changes", shown meanwhile in a preview of the real help center (the help center's own
+ * `?preview=` links). A host that embeds the page draws the preview beside it instead, from the
+ * `helpwell:help-center-draft` messages the page posts (client/help-center-draft.ts).
+ */
+function knowledgeTab(context: DashboardContext, settings: Settings): RawHtml {
   const help = settings.helpCenter;
-
-  return html`
-${card(
-  'Where it lives',
-  'Served from a path on your own app, next to the API, or from a domain of its own.',
-  html`<div class="db-grid db-grid--2">
-    ${field(
-      'Path',
-      textInput('subpath', help.subpath, { patch: 'helpCenter.subpath', placeholder: '/help' }),
-      'Where the help center is mounted when you do not pass a basePath yourself.',
-    )}
-    ${field(
-      'Public address',
-      textInput('domain', help.domain, {
-        patch: 'helpCenter.domain',
-        placeholder: 'help.example.com',
-      }),
-      'Where the public reaches it, such as help.example.com or example.com/help. Canonical links, the sitemap, the feed and llms.txt all use it. Empty: the address each request arrives on. Pointing the domain at your app is a job for your DNS.',
-    )}
-  </div>`,
-)}
-
-${card(
-  'What it shows',
-  null,
-  toggle('Search', 'A search box on every page.', help.search, 'helpCenter.search'),
-  toggle(
-    'Ask the agent',
-    'The widget on the help center itself.',
-    help.askAgent,
-    'helpCenter.askAgent',
-  ),
-  toggle(
-    'Article ratings',
-    'Helpful / not helpful at the end of each article.',
-    help.ratings,
-    'helpCenter.ratings',
-  ),
-  toggle(
-    'Reading time',
-    'An estimate at the top of each article.',
-    help.readingTime,
-    'helpCenter.readingTime',
-  ),
-  toggle(
-    'Sitemap',
-    'sitemap.xml, so search engines find your docs.',
-    help.sitemap,
-    'helpCenter.sitemap',
-  ),
-  toggle(
-    'llms.txt',
-    'A plain-text index so AI assistants cite your real docs.',
-    help.llmsTxt,
-    'helpCenter.llmsTxt',
-  ),
-  toggle(
-    'Powered by HelpWell',
-    'The credit line in the footer.',
-    help.poweredBy,
-    'helpCenter.poweredBy',
-  ),
-)}
-
-${card(
-  'Look',
-  'Colours are hex. Plus Jakarta Sans and Bricolage Grotesque are served by the help center itself; any other font is used by name, so it has to be one the visitor has.',
-  html`<div class="db-grid db-grid--2">
-    ${field('Accent', textInput('hcAccent', help.theme.accent, { type: 'color', patch: 'helpCenter.theme.accent' }))}
+  // Look, what it shows, then the finer colors: one stage at a time, like the widget's setup.
+  const look = stagesMarkup(
+    'help-center',
+    'Help center setup',
+    HELP_CENTER_STAGES,
+    {
+      look: html`${card(
+        'Look',
+        'Pick a color, how much of it to use, then a style. Your logo always applies.',
+        html`${themePicker(help.design, {
+          accent: help.theme.accent,
+          tone: help.theme.tone,
+          brandColors: context.brandColors ?? [],
+          fontsPath: `${context.basePath}/_fonts`,
+          arrangement: layoutPicker(help.layout),
+        })}${clientScript(context, 'theme-picker')}`,
+      )}`,
+      shows: html`${card(
+        'What it shows',
+        null,
+        html`<div class="db-switches">
+  ${toggle('Search', 'A search box on every page.', help.search, 'helpCenter.search')}
+  ${toggle('Ask the agent', 'The widget on the help center.', help.askAgent, 'helpCenter.askAgent')}
+  ${toggle('Article ratings', 'Helpful or not, under each article.', help.ratings, 'helpCenter.ratings')}
+  ${toggle('Reading time', 'An estimate above each article.', help.readingTime, 'helpCenter.readingTime')}
+  ${toggle('Sitemap', 'So search engines find your docs.', help.sitemap, 'helpCenter.sitemap')}
+  ${toggle('llms.txt', 'So AI assistants cite your docs.', help.llmsTxt, 'helpCenter.llmsTxt')}
+  ${toggle('Under cards on collections', 'Article count and last update on a tinted strip.', help.theme.underCards, 'helpCenter.theme.underCards')}
+  ${toggle('Powered by HelpWell', 'The credit line in the footer.', help.poweredBy, 'helpCenter.poweredBy', locked(context, 'helpCenter.poweredBy'))}
+</div>`,
+      )}`,
+      colors: card(
+        'Colors and dark mode',
+        'Background, hero, dark mode and collection tints.',
+        html`<div class="db-grid db-grid--2">
     ${field(
       'Background',
       textInput('hcBg', help.theme.background, {
         type: 'color',
         patch: 'helpCenter.theme.background',
       }),
-      'The page ground in light mode. Dark mode keeps the charcoal set.',
+      'Light mode only. Dark mode keeps its charcoal.',
     )}
     ${field(
       'Hero',
@@ -1066,7 +551,6 @@ ${card(
         ],
         { patch: 'helpCenter.theme.hero' },
       ),
-      'The top of the home page: a soft glow of your accent, plain, or a solid block of it.',
     )}
     ${field(
       'Dark mode',
@@ -1080,36 +564,79 @@ ${card(
         ],
         { patch: 'helpCenter.theme.defaultTheme' },
       ),
-      'Readers can always switch; this is where they start.',
+      'Readers can always switch.',
     )}
-    ${field('Headline font', textInput('headlineFont', help.theme.headlineFont, { patch: 'helpCenter.theme.headlineFont' }), 'Titles and article headings.')}
-    ${field('Body font', textInput('bodyFont', help.theme.bodyFont, { patch: 'helpCenter.theme.bodyFont' }))}
-    ${field('Logo URL', textInput('logoUrl', help.theme.logoUrl ?? '', { patch: 'helpCenter.theme.logoUrl' }), 'Falls back to your product name.')}
-    ${field('Dark mode logo URL', textInput('logoDarkUrl', help.theme.logoDarkUrl ?? '', { patch: 'helpCenter.theme.logoDarkUrl' }), 'Shown in dark mode. Empty: the logo above in both.')}
+    ${field(
+      'Tints',
+      textInput('tints', help.theme.tints.join(', '), {
+        patch: 'helpCenter.theme.tints',
+        patchType: 'list',
+        placeholder: 'lavender, peach, butter, mint',
+      }),
+      'Collection card tints, in order.',
+    )}
+  </div>`,
+      ),
+    },
+    safeCssColor(help.theme.accent ?? '', '#7A3BEB'),
+  );
+
+  return html`
+${
+  context.embedded
+    ? html`<div data-draft="help-center">${look}</div>`
+    : html`<div class="db-hc-studio" data-draft="help-center">
+  <div class="db-hc-studio__settings">${look}</div>
+  <aside class="db-card db-hc-preview" aria-label="Preview">
+    <div class="db-hc-preview__head">
+      <strong>Preview</strong>
+      <span class="db-muted" data-draft-status role="status">Your live help center</span>
+      <button type="button" class="db-btn" data-draft-discard hidden>Discard</button>
+      <button type="button" class="db-btn db-btn--primary" data-draft-publish hidden>Publish changes</button>
+    </div>
+    <iframe class="db-hc-preview__frame" title="Help center preview" src="${mountPath(help.subpath || '/help')}" data-draft-frame></iframe>
+  </aside>
+</div>`
+}
+${clientScript(context, 'help-center-draft', { api: context.apiPath })}
+${clientScript(context, 'widget-stages')}
+
+${advancedCard(
+  'Fonts and logos',
+  'Headline and body fonts, logos, favicon',
+  html`<div class="db-grid db-grid--2">
+    ${field('Headline font', textInput('headlineFont', help.theme.headlineFont, { patch: 'helpCenter.theme.headlineFont' }), 'Plus Jakarta Sans and Bricolage Grotesque are built in.')}
+    ${field('Body font', textInput('bodyFont', help.theme.bodyFont, { patch: 'helpCenter.theme.bodyFont' }), 'Any other font must be installed for the reader.')}
+    ${field('Logo URL', textInput('logoUrl', help.theme.logoUrl ?? '', { patch: 'helpCenter.theme.logoUrl' }), 'Empty: your product name.')}
+    ${field('Dark mode logo URL', textInput('logoDarkUrl', help.theme.logoDarkUrl ?? '', { patch: 'helpCenter.theme.logoDarkUrl' }), 'Empty: the logo above.')}
     ${field(
       'Favicon URL',
       textInput('faviconUrl', help.theme.faviconUrl ?? '', {
         patch: 'helpCenter.theme.faviconUrl',
         placeholder: 'https://example.com/favicon.png',
       }),
-      'The icon in the browser tab. Empty: the browser default.',
     )}
   </div>`,
-  toggle(
-    'Under cards on collections',
-    'Each collection card sits on a tinted strip with its article count and when it was last updated. Off, the count sits inside a plain card.',
-    help.theme.underCards,
-    'helpCenter.theme.underCards',
-  ),
-  field(
-    'Tints',
-    textInput('tints', help.theme.tints.join(', '), {
-      patch: 'helpCenter.theme.tints',
-      patchType: 'list',
-      placeholder: 'lavender, peach, butter, mint',
-    }),
-    'The tints collection cards may use, in rotation order: any of lavender, peach, butter and mint. A collection keeps the tint its _meta.json chose when it is in this list, and takes the next one from it when not.',
-  ),
+)}
+
+${advancedCard(
+  'Where it lives',
+  'Path on your app and public address',
+  html`<div class="db-grid db-grid--2">
+    ${field(
+      'Path',
+      textInput('subpath', help.subpath, { patch: 'helpCenter.subpath', placeholder: '/help' }),
+      'Used when you do not pass a basePath.',
+    )}
+    ${field(
+      'Public address',
+      textInput('domain', help.domain, {
+        patch: 'helpCenter.domain',
+        placeholder: 'help.example.com',
+      }),
+      'For canonical links, the sitemap, the feed and llms.txt. Empty: the address each request uses.',
+    )}
+  </div>`,
 )}`;
 }
 
@@ -1127,7 +654,7 @@ function changelogSource(context: DashboardContext, settings: Settings): RawHtml
   if (managedContent(context)) {
     return [
       html`<p style="margin:0 0 12px">Write an entry on the Changelog page, then publish it when it is ready.</p>
-      ${button('Open the changelog', { href: `${context.basePath}/changelog`, glyph: 'article' })}`,
+      <div style="margin:0 0 16px">${button('Open the changelog', { href: `${context.basePath}/changelog`, glyph: 'article' })}</div>`,
     ];
   }
   return [
@@ -1204,6 +731,7 @@ ${card(
 ${card(
   'Where it appears',
   null,
+  changelogPreview(changelog),
   toggle(
     'Public page',
     'A /changelog page with an RSS feed.',
@@ -1231,7 +759,11 @@ ${card(
       ],
       { patch: 'changelog.notification' },
     ),
-    'The open source build never emails. Notifications are in-app only.',
+    byMode(
+      context,
+      'The open source build never emails. Notifications are in-app only.',
+      'Shown in the widget and your app, never by email.',
+    ),
   ),
   field(
     'Entries per page',
@@ -1248,6 +780,7 @@ ${card(
 ${card(
   'Roadmap',
   null,
+  roadmapPreview(changelog),
   toggle(
     'Public roadmap',
     'Four lanes, with voting.',
@@ -1266,7 +799,8 @@ ${card(
       { patch: 'changelog.roadmap.whoCanSubmit' },
     ),
   ),
-)}`;
+)}
+${clientScript(context, 'changelog-preview')}`;
 }
 
 /* ------------------------------------------------------------------ data */
@@ -1288,13 +822,13 @@ ${card(
       min: 0,
       patch: 'data.retentionMonths',
     }),
-    'Months. 0 keeps them forever. Contacts are never deleted automatically — erase one from their page.',
+    'Months. 0 keeps them forever. Contacts are never deleted automatically.',
   ),
 )}
 
 ${card(
   'Housekeeping',
-  'Applies the retention rule and clears expired rate counters. Safe to run whenever.',
+  'Applies the retention rule and clears expired counters.',
   html`<form method="post" action="?tab=data">
     <input type="hidden" name="action" value="maintenance">
     ${button('Run housekeeping now', { glyph: 'refresh' })}
