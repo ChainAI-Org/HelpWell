@@ -18,24 +18,30 @@ import {
 } from '../src/issues/model.js';
 import {
   addConversationToIssue,
+  addIssueComment,
   addIssueToRoadmap,
   combineIssues,
   createIssue,
+  editIssueComment,
   getIssue,
+  ignoredStatus,
   issueDraftFromConversation,
   issuesForConversation,
   issuesForRoadmapItems,
   issuesFromRoadmapItems,
+  listIssuePages,
   listIssueStatuses,
   listIssues,
   mergeIssues,
   openIssueCount,
   orderIssues,
   recordCapturedErrors,
+  removeIssueComment,
   removeIssuePerson,
   saveIssuePerson,
   saveIssueStatuses,
   searchIssues,
+  startIssue,
   updateIssue,
 } from '../src/repos/issues.js';
 import { createRoadmap, getRoadmapItem } from '../src/repos/roadmap.js';
@@ -97,17 +103,18 @@ describe('issue numbers and the list', () => {
 });
 
 describe('statuses', () => {
-  it('starts with the six defaults and saves a new list, moving issues off a removed one', async () => {
+  it('starts with the five defaults and saves a new list, moving issues off a removed one', async () => {
     const statuses = await listIssueStatuses(db);
-    expect(statuses.map((s) => s.id)).toEqual([
-      'to_review',
-      'planned',
-      'in_progress',
-      'waiting_release',
-      'fixed',
-      'ignored',
+    expect(statuses.map((s) => s.name)).toEqual([
+      'To review',
+      'Planned',
+      'In progress',
+      'Testing',
+      'Closed',
     ]);
-    const id = await createIssue(db, { title: 'x', statusId: 'waiting_release' });
+    expect(statuses.find((s) => s.started)?.id).toBe('in_progress');
+    expect(statuses.find((s) => s.completion)?.id).toBe('fixed');
+    const id = await createIssue(db, { title: 'x', statusId: 'testing' });
     await saveIssueStatuses(db, [
       { id: 'to_review', name: 'Inbox', color: 'red' },
       { name: 'Doing', color: 'blue', roadmapStage: 'in_progress' },
@@ -117,6 +124,45 @@ describe('statuses', () => {
     expect((await getIssue(db, id, opts))?.statusId).toBe('to_review');
   });
 
+  it('keeps one Completed column (closed) and one Working column (open)', async () => {
+    const saved = await saveIssueStatuses(db, [
+      { name: 'A' },
+      { name: 'B', started: true, closed: true },
+      { name: 'C', started: true },
+      { name: 'D', completion: true },
+      { name: 'E', completion: true, closed: true },
+    ]);
+    expect(saved.map((s) => [s.name, s.started, s.completion, s.closed])).toEqual([
+      ['A', false, false, false],
+      ['B', true, false, false],
+      ['C', false, false, false],
+      ['D', false, true, true],
+      ['E', false, false, true],
+    ]);
+    const id = await createIssue(db, { title: 'x' });
+    expect((await startIssue(db, id))?.status?.name).toBe('B');
+    // Already there: nothing moves.
+    expect(await startIssue(db, id)).toBeNull();
+  });
+
+  it('adds Ignored the first time an issue is ignored', async () => {
+    const id = await createIssue(db, { title: 'x' });
+    expect((await listIssueStatuses(db)).some((s) => s.id === 'ignored')).toBe(false);
+    await updateIssue(db, id, { statusId: 'ignored' });
+    const statuses = await listIssueStatuses(db);
+    expect(statuses.at(-1)).toMatchObject({ id: 'ignored', name: 'Ignored', closed: true });
+    expect((await getIssue(db, id, opts))?.status.name).toBe('Ignored');
+    expect((await ignoredStatus(db)).id).toBe('ignored');
+  });
+
+  it('moves an issue forward to the Working column for a coding agent, never back', async () => {
+    const id = await createIssue(db, { title: 'x' });
+    expect((await startIssue(db, id, { by: 'agent' }))?.status?.id).toBe('in_progress');
+    await updateIssue(db, id, { statusId: 'testing' });
+    expect(await startIssue(db, id)).toBeNull();
+    expect((await getIssue(db, id, opts))?.statusId).toBe('testing');
+  });
+
   it('needs one open and one closed, each named once', async () => {
     await expect(saveIssueStatuses(db, [{ name: 'A' }, { name: 'B' }])).rejects.toThrow(
       /open and one closed/,
@@ -124,6 +170,67 @@ describe('statuses', () => {
     await expect(
       saveIssueStatuses(db, [{ name: 'A' }, { name: 'a', closed: true }]),
     ).rejects.toThrow(/own name/);
+  });
+});
+
+describe('comments and history', () => {
+  it('keeps comments, links issues they name, and lets them be edited and removed', async () => {
+    const other = await createIssue(db, { title: 'Other' });
+    const id = await createIssue(db, { title: 'Checkout fails' });
+    const otherKey = (await getIssue(db, other, opts))!.key;
+    const commentId = await addIssueComment(db, id, {
+      body: `Same as #${otherKey}`,
+      author: 'Ada',
+    });
+    let issue = await getIssue(db, id, opts);
+    expect(issue?.comments).toMatchObject([{ id: commentId, author: 'Ada' }]);
+    expect(issue?.refs.map((r) => r.key)).toEqual([otherKey]);
+    expect(await editIssueComment(db, commentId, 'Fixed now')).toBe(true);
+    issue = await getIssue(db, id, opts);
+    expect(issue?.comments[0]?.body).toBe('Fixed now');
+    expect(issue?.comments[0]?.editedAt).not.toBeNull();
+    expect(await removeIssueComment(db, commentId)).toBe(true);
+    expect((await getIssue(db, id, opts))?.comments).toEqual([]);
+    await expect(addIssueComment(db, id, { body: '  ' })).rejects.toThrow(/Write a comment/);
+  });
+
+  it('words what happened, newest first, with who did it', async () => {
+    const person = await saveIssuePerson(db, { name: 'Grace', githubLogin: 'grace' });
+    const parent = await createIssue(db, { title: 'Parent' });
+    const id = await createIssue(db, { title: 'Bug', by: 'Ada' });
+    await updateIssue(db, id, { statusId: 'planned', assigneeId: person.id }, { by: 'Ada' });
+    await updateIssue(db, id, { title: 'Bug at checkout', estimate: '3 days' }, { by: 'agent' });
+    await updateIssue(db, id, { parentId: parent });
+    // Nothing changed: nothing recorded.
+    await updateIssue(db, id, { title: 'Bug at checkout' });
+    const history = (await getIssue(db, id, opts))!.history;
+    const parentKey = (await getIssue(db, parent, opts))!.key;
+    expect(history.map((h) => h.text)).toEqual([
+      `put it under ${parentKey}`,
+      'set the estimate to 3 days',
+      'renamed it to "Bug at checkout"',
+      'moved it from To review to Planned',
+      'assigned it to Grace',
+      'created the issue',
+    ]);
+    expect(history.find((h) => h.action === 'title')?.actor).toBe('agent');
+    expect(history.at(-1)?.actor).toBe('Ada');
+  });
+});
+
+describe('page filter', () => {
+  it('lists the pages issues were seen on and filters by one', async () => {
+    const options = { person: 'anon_1', contactId: null, reopenOnReturn: true };
+    await recordCapturedErrors(db, [error('a', { path: '/checkout' })], options);
+    await recordCapturedErrors(db, [error('b', { path: '/checkout' })], options);
+    await recordCapturedErrors(db, [error('c', { path: '/settings' })], options);
+    expect(await listIssuePages(db)).toEqual([
+      { path: '/checkout', count: 2 },
+      { path: '/settings', count: 1 },
+    ]);
+    expect(await listIssues(db, { ...opts, path: '/settings' })).toHaveLength(1);
+    const found = (await listIssues(db, { ...opts, path: '/settings' }))[0]!;
+    expect((await getIssue(db, found.id, opts))?.history[0]?.text).toBe('found it on the page');
   });
 });
 

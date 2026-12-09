@@ -248,17 +248,14 @@ export async function receiveGithubEvent(
       const state = action === 'closed' ? 'closed' : 'open';
       await setIssueGithub(db, issueId, { ...issue.github, state });
       if (action === 'closed' && !issue.status.closed) {
-        const status =
-          ghIssue.state_reason === 'not_planned'
-            ? (statuses.find((s) => s.id === IGNORED_ISSUE_STATUS && s.closed) ??
-              statuses.find((s) => s.closed && !s.roadmapStage) ??
-              fixedStatus(statuses))
-            : fixedStatus(statuses);
-        await updateIssue(db, issueId, { statusId: status.id });
+        // Not planned is Ignored here (added to the board the first time it is needed).
+        const statusId =
+          ghIssue.state_reason === 'not_planned' ? IGNORED_ISSUE_STATUS : fixedStatus(statuses).id;
+        await updateIssue(db, issueId, { statusId }, { by: 'github' });
       }
       if (action === 'reopened' && issue.status.closed) {
         const open = statuses.find((s) => !s.closed)!;
-        await updateIssue(db, issueId, { statusId: open.id });
+        await updateIssue(db, issueId, { statusId: open.id }, { by: 'github' });
       }
       return issueId;
     }
@@ -275,11 +272,12 @@ export async function receiveGithubEvent(
         }
       }
       // Someone HelpWell does not know is left as GitHub has it; HelpWell keeps its own.
-      if (assigneeId || logins.length === 0) await updateIssue(db, issueId, { assigneeId });
+      if (assigneeId || logins.length === 0)
+        await updateIssue(db, issueId, { assigneeId }, { by: 'github' });
       return issueId;
     }
     if (action === 'edited' && typeof ghIssue.title === 'string' && ghIssue.title.trim()) {
-      await updateIssue(db, issueId, { title: ghIssue.title.slice(0, 200) });
+      await updateIssue(db, issueId, { title: ghIssue.title.slice(0, 200) }, { by: 'github' });
       return issueId;
     }
     return null;
@@ -304,7 +302,7 @@ export async function receiveGithubEvent(
       (s) => (s.githubStatus ?? '').toLowerCase() === optionName.toLowerCase(),
     );
     if (!status) return null;
-    await updateIssue(db, issueId, { statusId: status.id });
+    await updateIssue(db, issueId, { statusId: status.id }, { by: 'github' });
     return issueId;
   }
   return null;

@@ -32,6 +32,10 @@ export const ISSUE_STATUS_COLORS = [
   'gray',
   'pink',
   'teal',
+  'yellow',
+  'indigo',
+  'cyan',
+  'slate',
 ] as const;
 export type IssueStatusColor = (typeof ISSUE_STATUS_COLORS)[number];
 
@@ -43,7 +47,23 @@ export interface IssueStatus {
   position: number;
   roadmapStage: IssueRoadmapStage | null;
   githubStatus: string | null;
+  /** The Completed column: where an issue goes when it is checked off or fixed. Always closed. */
+  completion: boolean;
+  /** The Working column: where Copy for coding agent moves an issue. Always open. */
+  started: boolean;
 }
+
+/** The column an ignored issue goes to, added the first time someone ignores one. */
+export const IGNORED_DEFAULT: Omit<IssueStatus, 'position'> = {
+  id: 'ignored',
+  name: 'Ignored',
+  color: 'gray',
+  closed: true,
+  roadmapStage: null,
+  githubStatus: "Won't do",
+  completion: false,
+  started: false,
+};
 
 /** The status a new issue starts in, and the ones a fix and a dismissal go to. */
 export const FIRST_ISSUE_STATUS = 'to_review';

@@ -38,6 +38,8 @@ export const idPrefix = {
   issue: 'iss',
   issueEvent: 'ise',
   issuePerson: 'isp',
+  issueComment: 'isc',
+  issueHistory: 'ish',
 } as const;
 
 export type IdPrefix = (typeof idPrefix)[keyof typeof idPrefix];

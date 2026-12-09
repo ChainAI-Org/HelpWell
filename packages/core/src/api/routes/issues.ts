@@ -32,21 +32,26 @@ import {
 } from '../../issues/sync.js';
 import {
   addConversationToIssue,
+  addIssueComment,
   addIssueToRoadmap,
   type CreateIssueInput,
   combineIssues,
   createIssue,
+  editIssueComment,
   getIssue,
+  listIssuePages,
   listIssuePeople,
   listIssueStatuses,
   listIssues,
   mergeIssues,
   orderIssues,
   recordCapturedErrors,
+  removeIssueComment,
   removeIssuePerson,
   saveIssuePerson,
   saveIssueStatuses,
   searchIssues,
+  startIssue,
   type UpdateIssueInput,
   updateIssue,
 } from '../../repos/issues.js';
@@ -83,7 +88,13 @@ function createInput(body: Record<string, unknown>): CreateIssueInput {
     estimate: nullable('estimate'),
     conversationId: nullable('conversationId'),
     roadmapId: nullable('roadmapId'),
+    by: byOf(body),
   };
+}
+
+/** Who made a change, for the issue's History: a name, or `agent` for a coding agent. */
+function byOf(body: Record<string, unknown>): string | null {
+  return typeof body.by === 'string' && body.by.trim() ? body.by.trim().slice(0, 80) : null;
 }
 
 /** After an issue is made: in auto mode it goes to GitHub straight away (never failing the make). */
@@ -157,6 +168,7 @@ export function issueRoutes(router: Router<RequestContext>): Router<RequestConte
         status: query.get('status') || undefined,
         kind: kind ? (oneOf(kind, ISSUE_KINDS, 'kind') as IssueKind) : undefined,
         assignee: query.get('assignee') || undefined,
+        path: query.get('path') || undefined,
         q: query.get('q') || undefined,
         sort: query.get('sort') ? oneOf(query.get('sort'), SORTS, 'sort') : undefined,
         includeSubIssues: query.get('subIssues') === 'true',
@@ -203,6 +215,11 @@ export function issueRoutes(router: Router<RequestContext>): Router<RequestConte
     const id = await combineIssues(context.db, ids, createInput(body));
     await autoSend(context, [id]);
     return json(await getIssue(context.db, id, prefixOf(context)), { status: 201 });
+  });
+
+  router.get('/admin/issue-pages', async ({ context }) => {
+    requireAdmin(context);
+    return json({ pages: await listIssuePages(context.db) });
   });
 
   router.get('/admin/issue-statuses', async ({ context }) => {
@@ -276,16 +293,61 @@ export function issueRoutes(router: Router<RequestContext>): Router<RequestConte
       if (body[key] !== undefined) (patch as Record<string, unknown>)[key] = body[key];
     }
     if (body.kind !== undefined) patch.kind = oneOf(body.kind, ISSUE_KINDS, 'kind') as IssueKind;
-    const change = await updateIssue(context.db, issue.id, patch);
+    const change = await updateIssue(context.db, issue.id, patch, { by: byOf(body) });
     if (change) await pushIssueChange(context.db, issue.id, change, syncOptions(context));
     return json(await getIssue(context.db, issue.id, prefixOf(context)));
+  });
+
+  // Copy for coding agent: an open issue before the Working column moves into it.
+  router.post('/admin/issues/:id/start', async ({ params, context }) => {
+    requireAdmin(context);
+    const body = await readJson<Record<string, unknown>>(context.request).catch(() => ({}));
+    const issue = await getIssue(context.db, params.id!, prefixOf(context));
+    if (!issue) throw new HelpWellError('not_found', 'No such issue');
+    const change = await startIssue(context.db, issue.id, { by: byOf(body) });
+    if (change) await pushIssueChange(context.db, issue.id, change, syncOptions(context));
+    return json(await getIssue(context.db, issue.id, prefixOf(context)));
+  });
+
+  router.post('/admin/issues/:id/comments', async ({ params, context }) => {
+    requireAdmin(context);
+    const body = await readJson<{ body?: string; author?: string | null }>(context.request);
+    const issue = await getIssue(context.db, params.id!, prefixOf(context));
+    if (!issue) throw new HelpWellError('not_found', 'No such issue');
+    const id = await addIssueComment(context.db, issue.id, {
+      body: String(body.body ?? ''),
+      author: typeof body.author === 'string' ? body.author : null,
+    });
+    return json(
+      { id, issue: await getIssue(context.db, issue.id, prefixOf(context)) },
+      { status: 201 },
+    );
+  });
+
+  router.patch('/admin/issue-comments/:id', async ({ params, context }) => {
+    requireAdmin(context);
+    const body = await readJson<{ body?: string }>(context.request);
+    if (!(await editIssueComment(context.db, params.id!, String(body.body ?? ''))))
+      throw new HelpWellError('not_found', 'No such comment');
+    return json({ ok: true });
+  });
+
+  router.delete('/admin/issue-comments/:id', async ({ params, context }) => {
+    requireAdmin(context);
+    if (!(await removeIssueComment(context.db, params.id!)))
+      throw new HelpWellError('not_found', 'No such comment');
+    return noContent();
   });
 
   router.post('/admin/issues/:id/merge', async ({ params, context }) => {
     requireAdmin(context);
     const body = await readJson<{ ids?: unknown }>(context.request);
     const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
-    if (!(await mergeIssues(context.db, params.id!, ids)))
+    if (
+      !(await mergeIssues(context.db, params.id!, ids, {
+        by: byOf(body as Record<string, unknown>),
+      }))
+    )
       throw new HelpWellError('not_found', 'No such issue');
     return json(await getIssue(context.db, params.id!, prefixOf(context)));
   });

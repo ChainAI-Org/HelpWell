@@ -219,6 +219,36 @@ describe('admin routes', () => {
     expect((await admin.call('/admin/issues/ACME-2')).status).toBe(200);
   });
 
+  it('keeps comments, starts an issue for a coding agent and lists pages', async () => {
+    const made = await (await admin.call('/admin/issues', { body: { title: 'Pay fails' } })).json();
+    const added = await admin.call(`/admin/issues/${made.id}/comments`, {
+      body: { body: 'Seen on Safari', author: 'Ada' },
+    });
+    expect(added.status).toBe(201);
+    const { id, issue } = await added.json();
+    expect(issue.comments[0]).toMatchObject({ id, author: 'Ada', body: 'Seen on Safari' });
+    expect(
+      (
+        await admin.call(`/admin/issue-comments/${id}`, {
+          method: 'PATCH',
+          body: { body: 'Safari 18' },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await admin.call(`/admin/issue-comments/${id}`, { method: 'DELETE' })).status).toBe(
+      204,
+    );
+    const started = await (
+      await admin.call(`/admin/issues/${made.id}/start`, { body: { by: 'agent' } })
+    ).json();
+    expect(started.status.name).toBe('In progress');
+    expect(started.history[0]).toMatchObject({
+      actor: 'agent',
+      text: 'moved it from To review to In progress',
+    });
+    expect((await (await admin.call('/admin/issue-pages')).json()).pages).toEqual([]);
+  });
+
   it('sends an issue to GitHub with its assignee, on the project, and follows changes', async () => {
     const ada = await saveIssuePerson(db, { name: 'Ada', githubLogin: 'ada-l' });
     const made = await (

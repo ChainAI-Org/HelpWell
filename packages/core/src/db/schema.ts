@@ -819,6 +819,8 @@ export const issueStatuses = hw.table('issue_statuses', {
   position: integer('position').notNull().default(0),
   roadmapStage: text('roadmap_stage'),
   githubStatus: text('github_status'),
+  completion: boolean('completion').notNull().default(false),
+  started: boolean('started').notNull().default(false),
 });
 
 export const issuePeople = hw.table('issue_people', {
@@ -864,6 +866,24 @@ export const issues = hw.table('issues', {
   closedAt: timestamp('closed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const issueComments = hw.table('issue_comments', {
+  id: text('id').primaryKey(),
+  issueId: text('issue_id').notNull(),
+  author: text('author'),
+  body: text('body').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  editedAt: timestamp('edited_at', { withTimezone: true }),
+});
+
+export const issueHistory = hw.table('issue_history', {
+  id: text('id').primaryKey(),
+  issueId: text('issue_id').notNull(),
+  actor: text('actor'),
+  action: text('action').notNull(),
+  detail: jsonb('detail').$type<Record<string, unknown>>().notNull().default({}),
+  at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const issueFingerprints = hw.table('issue_fingerprints', {

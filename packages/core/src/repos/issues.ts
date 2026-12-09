@@ -30,6 +30,9 @@ import {
   errorTitle,
   FIRST_ISSUE_STATUS,
   firstFrame,
+  IGNORED_DEFAULT,
+  IGNORED_ISSUE_STATUS,
+  ISSUE_KIND_LABELS,
   ISSUE_KINDS,
   ISSUE_REF,
   ISSUE_ROADMAP_STAGES,
@@ -128,6 +131,28 @@ export interface IssueDetail extends IssueSummary {
   conversationList: IssueConversation[];
   refs: IssueRef[];
   roadmap: { id: string; name: string; itemId: string } | null;
+  comments: IssueComment[];
+  history: IssueHistoryEntry[];
+}
+
+/** What the team wrote on an issue. */
+export interface IssueComment {
+  id: string;
+  /** The name it was written under, or null for the team. */
+  author: string | null;
+  body: string;
+  createdAt: Date;
+  editedAt: Date | null;
+}
+
+/** One thing that happened to an issue, worded: "moved it from Planned to In progress". */
+export interface IssueHistoryEntry {
+  id: string;
+  at: Date;
+  /** Who did it: a name, `agent` (a coding agent through MCP), `github`, `helpwell`, or null for the team. */
+  actor: string | null;
+  action: string;
+  text: string;
 }
 
 type IssueRow = {
@@ -189,6 +214,8 @@ type StatusRow = {
   position: number;
   roadmap_stage: string | null;
   github_status: string | null;
+  completion?: boolean | null;
+  started?: boolean | null;
 };
 
 const toStatus = (row: StatusRow): IssueStatus => ({
@@ -203,6 +230,8 @@ const toStatus = (row: StatusRow): IssueStatus => ({
     ? (row.roadmap_stage as IssueRoadmapStage)
     : null,
   githubStatus: row.github_status,
+  completion: Boolean(row.completion),
+  started: Boolean(row.started),
 });
 
 /** The install's statuses, in order. */
@@ -220,6 +249,10 @@ export interface IssueStatusInput {
   closed?: boolean;
   roadmapStage?: string | null;
   githubStatus?: string | null;
+  /** The Completed column (always closed). At most one; a second is dropped. */
+  completion?: boolean;
+  /** The Working column (always open). At most one, and never the Completed one too. */
+  started?: boolean;
 }
 
 function slug(name: string): string {
@@ -266,7 +299,19 @@ export async function saveIssueStatuses(db: Db, input: IssueStatusInput[]): Prom
       position,
       roadmapStage: stage,
       githubStatus: item.githubStatus?.trim().slice(0, 80) || null,
+      completion: Boolean(item.completion),
+      started: Boolean(item.started),
     };
+  });
+  // At most one Completed column, which counts as closed, and at most one Working column, which
+  // counts as open.
+  const done = list.findIndex((s) => s.completion);
+  const going = list.findIndex((s, n) => s.started && n !== done);
+  list.forEach((s, n) => {
+    s.completion = n === done;
+    s.started = n === going;
+    if (s.completion) s.closed = true;
+    if (s.started) s.closed = false;
   });
   if (!list.some((s) => !s.closed) || !list.some((s) => s.closed))
     throw bad('Keep at least one open and one closed status.');
@@ -284,8 +329,8 @@ export async function saveIssueStatuses(db: Db, input: IssueStatusInput[]): Prom
     await tx.execute(sql`DELETE FROM helpwell.issue_statuses`);
     for (const s of list) {
       await tx.execute(sql`
-        INSERT INTO helpwell.issue_statuses (id, name, color, closed, position, roadmap_stage, github_status)
-        VALUES (${s.id}, ${s.name}, ${s.color}, ${s.closed}, ${s.position}, ${s.roadmapStage}, ${s.githubStatus})
+        INSERT INTO helpwell.issue_statuses (id, name, color, closed, position, roadmap_stage, github_status, completion, started)
+        VALUES (${s.id}, ${s.name}, ${s.color}, ${s.closed}, ${s.position}, ${s.roadmapStage}, ${s.githubStatus}, ${s.completion}, ${s.started})
       `);
     }
   });
@@ -300,13 +345,51 @@ function firstOpen(statuses: IssueStatus[]): IssueStatus {
   );
 }
 
-/** The status a fix goes to: the closed one that moves a card to Shipped, else the first closed. */
+/**
+ * The status a fix goes to, and where checking an issue off puts it: the Completed column, else the
+ * closed one that moves a card to Shipped, else the first closed.
+ */
 export function fixedStatus(statuses: IssueStatus[]): IssueStatus {
   return (
+    statuses.find((s) => s.completion && s.closed) ??
     statuses.find((s) => s.closed && s.roadmapStage === 'shipped') ??
     statuses.find((s) => s.closed) ??
     statuses[0]!
   );
+}
+
+/** The Working column Copy for coding agent moves an issue to, when the board has one. */
+export function startedStatus(statuses: IssueStatus[]): IssueStatus | null {
+  return statuses.find((s) => s.started && !s.closed) ?? null;
+}
+
+/** Where an issue that is not done goes back to: the first open status. */
+export function reopenStatus(statuses: IssueStatus[]): IssueStatus {
+  return firstOpen(statuses);
+}
+
+/**
+ * The column an ignored issue goes to: a closed one that is not the Completed column and ships
+ * nothing, added to the end of the board (as Ignored) the first time it is needed.
+ */
+export async function ignoredStatus(db: Db): Promise<IssueStatus> {
+  const statuses = await listIssueStatuses(db);
+  const found =
+    statuses.find((s) => s.id === IGNORED_ISSUE_STATUS && s.closed && !s.completion) ??
+    statuses.find((s) => s.closed && !s.completion && !s.roadmapStage);
+  if (found) return found;
+  const taken = statuses.some((s) => s.id === IGNORED_DEFAULT.id);
+  const made: IssueStatus = {
+    ...IGNORED_DEFAULT,
+    id: taken ? `ignored_${statuses.length}` : IGNORED_DEFAULT.id,
+    position: Math.max(0, ...statuses.map((s) => s.position + 1)),
+  };
+  await db.execute(sql`
+    INSERT INTO helpwell.issue_statuses (id, name, color, closed, position, roadmap_stage, github_status, completion, started)
+    VALUES (${made.id}, ${made.name}, ${made.color}, true, ${made.position}, null, ${made.githubStatus}, false, false)
+    ON CONFLICT (id) DO NOTHING
+  `);
+  return made;
 }
 
 /* -------------------------------------------------------------------- people */
@@ -401,6 +484,8 @@ export interface ListIssuesOptions extends IssueReadOptions {
   includeSubIssues?: boolean;
   /** Only sub-issues of this one. */
   parentId?: string;
+  /** Only issues seen on this page (a path such as `/checkout`). */
+  path?: string;
   limit?: number;
 }
 
@@ -439,6 +524,8 @@ function toSummary(row: IssueRow, statuses: IssueStatus[], prefix: string): Issu
       position: 99,
       roadmapStage: null,
       githubStatus: null,
+      completion: false,
+      started: false,
     } satisfies IssueStatus);
   return {
     id: row.id,
@@ -488,6 +575,7 @@ export async function listIssues(db: Db, options: ListIssuesOptions): Promise<Is
     else where.push(list ? sql`i.status_id IN (${list})` : sql`false`);
   } else if (status !== 'all') where.push(sql`i.status_id = ${status}`);
   if (options.kind) where.push(sql`i.kind = ${options.kind}`);
+  if (options.path) where.push(sql`i.path = ${options.path}`);
   if (options.assignee === 'none') where.push(sql`i.assignee_id IS NULL`);
   else if (options.assignee) where.push(sql`i.assignee_id = ${options.assignee}`);
   if (options.parentId) where.push(sql`i.parent_id = ${options.parentId}`);
@@ -574,6 +662,42 @@ export async function getIssue(
   if (!row) return null;
   const statuses = await listIssueStatuses(db);
   const summary = toSummary(row, statuses, options.prefix);
+  const [commentRows, historyRows] = await Promise.all([
+    db.execute(sql`
+      SELECT id, author, body, created_at, edited_at FROM helpwell.issue_comments
+      WHERE issue_id = ${row.id} ORDER BY created_at ASC LIMIT 500
+    `),
+    db.execute(sql`
+      SELECT id, actor, action, detail, at FROM helpwell.issue_history
+      WHERE issue_id = ${row.id} ORDER BY at DESC LIMIT 200
+    `),
+  ]);
+  const comments: IssueComment[] = rowsOf<{
+    id: string;
+    author: string | null;
+    body: string;
+    created_at: string | Date;
+    edited_at: string | Date | null;
+  }>(commentRows).map((c) => ({
+    id: c.id,
+    author: c.author,
+    body: c.body,
+    createdAt: date(c.created_at),
+    editedAt: maybeDate(c.edited_at),
+  }));
+  const history: IssueHistoryEntry[] = rowsOf<{
+    id: string;
+    actor: string | null;
+    action: string;
+    detail: Record<string, unknown> | string | null;
+    at: string | Date;
+  }>(historyRows).map((h) => ({
+    id: h.id,
+    at: date(h.at),
+    actor: h.actor,
+    action: h.action,
+    text: historyText(h.action, json<Record<string, unknown>>(h.detail) ?? {}, options.prefix),
+  }));
   const [subIssues, parentRow, events, links, refs, roadmapRows] = await Promise.all([
     listIssues(db, { ...options, status: 'all', parentId: row.id, sort: 'manual' }),
     row.parent_id
@@ -594,7 +718,12 @@ export async function getIssue(
       WHERE l.issue_id = ${row.id} AND l.kind = 'conversation'
       ORDER BY l.at DESC LIMIT 50
     `),
-    resolveIssueRefs(db, row.description ?? '', options),
+    // `#ACME-12` in the description and in comments.
+    resolveIssueRefs(
+      db,
+      [row.description ?? '', ...comments.map((c) => c.body)].join('\n'),
+      options,
+    ),
     row.roadmap_item_id
       ? db.execute(sql`
           SELECT r.id, r.name FROM helpwell.roadmap_items i JOIN helpwell.roadmaps r ON r.id = i.roadmap_id
@@ -653,6 +782,8 @@ export async function getIssue(
       roadmap && row.roadmap_item_id
         ? { id: roadmap.id, name: roadmap.name, itemId: row.roadmap_item_id }
         : null,
+    comments,
+    history,
   };
 }
 
@@ -699,6 +830,153 @@ export async function openIssueCount(db: Db): Promise<number> {
   return Number(rowsOf<{ n: number | string }>(result)[0]?.n ?? 0);
 }
 
+/** The pages issues were seen on, busiest first: for the list's Page filter. */
+export async function listIssuePages(db: Db): Promise<{ path: string; count: number }[]> {
+  const result = await db.execute(sql`
+    SELECT path, count(*) AS n FROM helpwell.issues
+    WHERE merged_into IS NULL AND path IS NOT NULL AND path <> ''
+    GROUP BY path ORDER BY count(*) DESC, path ASC LIMIT 50
+  `);
+  return rowsOf<{ path: string; n: number | string }>(result).map((r) => ({
+    path: r.path,
+    count: Number(r.n),
+  }));
+}
+
+/* ------------------------------------------------------------------ history */
+
+/** Who changed something, when known: a name, `agent`, `github` or `helpwell`. */
+export interface IssueActor {
+  by?: string | null;
+}
+
+async function remember(
+  db: Db,
+  issueId: string,
+  action: string,
+  detail: Record<string, unknown>,
+  by: string | null | undefined,
+): Promise<void> {
+  await db.execute(sql`
+    INSERT INTO helpwell.issue_history (id, issue_id, actor, action, detail, at)
+    VALUES (${newId(idPrefix.issueHistory)}, ${issueId}, ${by?.trim().slice(0, 80) || null}, ${action},
+      ${JSON.stringify(detail)}::jsonb, clock_timestamp())
+  `);
+}
+
+const str = (value: unknown) => (typeof value === 'string' ? value : '');
+
+/** One history row in words, from the names it saved at the time. */
+export function historyText(
+  action: string,
+  detail: Record<string, unknown>,
+  prefix: string,
+): string {
+  const key = (n: unknown) => (typeof n === 'number' ? issueKey(prefix, n) : '');
+  const keys = (list: unknown) =>
+    Array.isArray(list) ? list.map(key).filter(Boolean).join(', ') : '';
+  switch (action) {
+    case 'created':
+      return detail.origin === 'captured'
+        ? 'found it on the page'
+        : detail.origin === 'reported'
+          ? 'made it from a conversation'
+          : detail.origin === 'github'
+            ? 'brought it in from GitHub'
+            : 'created the issue';
+    case 'combined':
+      return `combined ${keys(detail.numbers) || 'issues'} into this issue`;
+    case 'status':
+      return detail.from
+        ? `moved it from ${str(detail.from)} to ${str(detail.to)}`
+        : `moved it to ${str(detail.to)}`;
+    case 'assignee':
+      return detail.to ? `assigned it to ${str(detail.to)}` : 'unassigned it';
+    case 'title':
+      return `renamed it to "${str(detail.to)}"`;
+    case 'kind':
+      return `changed the type to ${str(detail.to)}`;
+    case 'description':
+      return 'edited the description';
+    case 'due':
+      return detail.to ? `set the due date to ${str(detail.to)}` : 'cleared the due date';
+    case 'estimate':
+      return detail.to ? `set the estimate to ${str(detail.to)}` : 'cleared the estimate';
+    case 'parent':
+      return detail.to
+        ? `put it under ${key(detail.to)}`
+        : `took it out from under ${key(detail.from) || 'its parent'}`;
+    case 'merged':
+      return `merged ${keys(detail.numbers)} into this issue`;
+    case 'github':
+      return `sent it to GitHub as ${str(detail.repository)}#${String(detail.number ?? '')}`;
+    case 'roadmap':
+      return `added it to the ${str(detail.roadmap) || 'internal'} roadmap`;
+    case 'conversation':
+      return 'added a conversation';
+    case 'returned':
+      return 'saw it come back, so it reopened';
+    default:
+      return action;
+  }
+}
+
+/* ------------------------------------------------------------------ comments */
+
+function cleanComment(value: unknown): string {
+  const body = typeof value === 'string' ? value.trim() : '';
+  if (!body) throw bad('Write a comment first.');
+  if (body.length > 10_000) throw bad('Keep a comment under 10,000 characters.');
+  return body;
+}
+
+/** Comment on an issue: returns the comment's id. `#ACME-12` in it links that issue. */
+export async function addIssueComment(
+  db: Db,
+  issueId: string,
+  input: { body: string; author?: string | null },
+): Promise<string> {
+  const body = cleanComment(input.body);
+  const issue = rowsOf<{ id: string; merged_into: string | null }>(
+    await db.execute(sql`SELECT id, merged_into FROM helpwell.issues WHERE id = ${issueId}`),
+  )[0];
+  if (!issue) throw gone();
+  const id = newId(idPrefix.issueComment);
+  await db.execute(sql`
+    INSERT INTO helpwell.issue_comments (id, issue_id, author, body)
+    VALUES (${id}, ${issue.merged_into ?? issue.id}, ${input.author?.trim().slice(0, 80) || null}, ${body})
+  `);
+  await db.execute(
+    sql`UPDATE helpwell.issues SET updated_at = now() WHERE id = ${issue.merged_into ?? issue.id}`,
+  );
+  return id;
+}
+
+/** Change a comment's words. False when it is gone. */
+export async function editIssueComment(db: Db, id: string, body: string): Promise<boolean> {
+  const text = cleanComment(body);
+  const result = await db.execute(sql`
+    UPDATE helpwell.issue_comments SET body = ${text}, edited_at = now() WHERE id = ${id} RETURNING id
+  `);
+  return rowsOf(result).length > 0;
+}
+
+/** Remove a comment. False when it was already gone. */
+export async function removeIssueComment(db: Db, id: string): Promise<boolean> {
+  const result = await db.execute(
+    sql`DELETE FROM helpwell.issue_comments WHERE id = ${id} RETURNING id`,
+  );
+  return rowsOf(result).length > 0;
+}
+
+/** The issue a comment is on, so a route can check it belongs where it was asked. */
+export async function issueIdOfComment(db: Db, id: string): Promise<string | null> {
+  const row = rowsOf<{ issue_id: string }>(
+    await db.execute(sql`SELECT issue_id FROM helpwell.issue_comments WHERE id = ${id}`),
+  )[0];
+  return row?.issue_id ?? null;
+}
+
 /* -------------------------------------------------------------------- write */
 
 export interface CreateIssueInput {
@@ -717,6 +995,8 @@ export interface CreateIssueInput {
   roadmapId?: string | null;
   /** A GitHub issue it already is (an issue that came in from GitHub). */
   github?: IssueGithub | null;
+  /** Who made it, for its History. */
+  by?: string | null;
 }
 
 function cleanTitle(value: unknown): string {
@@ -845,7 +1125,8 @@ export async function createIssue(db: Db, input: CreateIssueInput): Promise<stri
       await recount(tx as unknown as Db, id);
     }
   });
-  if (input.roadmapId) await addIssueToRoadmap(db, id, input.roadmapId);
+  await remember(db, id, 'created', { origin }, input.by);
+  if (input.roadmapId) await addIssueToRoadmap(db, id, input.roadmapId, { by: input.by });
   return id;
 }
 
@@ -873,49 +1154,107 @@ export async function updateIssue(
   db: Db,
   id: string,
   input: UpdateIssueInput,
+  actor: IssueActor = {},
 ): Promise<IssueChange | null> {
   const current = rowsOf<{
     id: string;
     status_id: string;
     assignee_id: string | null;
     title: string;
+    kind: IssueKind;
+    description: string | null;
+    due_on: string | Date | null;
+    estimate: string | null;
+    parent_id: string | null;
     roadmap_item_id: string | null;
   }>(
     await db.execute(
-      sql`SELECT id, status_id, assignee_id, title, roadmap_item_id FROM helpwell.issues WHERE id = ${id} AND merged_into IS NULL`,
+      sql`SELECT id, status_id, assignee_id, title, kind, description, due_on, estimate, parent_id, roadmap_item_id
+        FROM helpwell.issues WHERE id = ${id} AND merged_into IS NULL`,
     ),
   )[0];
   if (!current) return null;
   const sets = [sql`updated_at = now()`];
+  const notes: [string, Record<string, unknown>][] = [];
   const change: IssueChange = { status: null, assignee: false, title: false };
   if (input.title !== undefined) {
     const title = cleanTitle(input.title);
-    if (title !== current.title) change.title = true;
+    if (title !== current.title) {
+      change.title = true;
+      notes.push(['title', { from: current.title, to: title }]);
+    }
     sets.push(sql`title = ${title}`);
   }
-  if (input.kind !== undefined) sets.push(sql`kind = ${cleanKind(input.kind)}`);
-  if (input.description !== undefined)
-    sets.push(sql`description = ${cleanDescription(input.description)}`);
-  if (input.dueOn !== undefined) sets.push(sql`due_on = ${cleanDay(input.dueOn)}`);
-  if (input.estimate !== undefined) sets.push(sql`estimate = ${cleanEstimate(input.estimate)}`);
+  if (input.kind !== undefined) {
+    const kind = cleanKind(input.kind);
+    if (kind !== current.kind)
+      notes.push(['kind', { from: ISSUE_KIND_LABELS[current.kind], to: ISSUE_KIND_LABELS[kind] }]);
+    sets.push(sql`kind = ${kind}`);
+  }
+  if (input.description !== undefined) {
+    const description = cleanDescription(input.description);
+    if ((description ?? '') !== (current.description ?? '')) notes.push(['description', {}]);
+    sets.push(sql`description = ${description}`);
+  }
+  if (input.dueOn !== undefined) {
+    const due = cleanDay(input.dueOn);
+    if (due !== day(current.due_on)) notes.push(['due', { from: day(current.due_on), to: due }]);
+    sets.push(sql`due_on = ${due}`);
+  }
+  if (input.estimate !== undefined) {
+    const estimate = cleanEstimate(input.estimate);
+    if (estimate !== current.estimate)
+      notes.push(['estimate', { from: current.estimate, to: estimate }]);
+    sets.push(sql`estimate = ${estimate}`);
+  }
   if (input.assigneeId !== undefined && input.assigneeId !== current.assignee_id) {
     if (input.assigneeId && !(await personExists(db, input.assigneeId))) throw gone('That person');
     sets.push(sql`assignee_id = ${input.assigneeId}`);
     change.assignee = true;
+    const name = input.assigneeId
+      ? rowsOf<{ name: string }>(
+          await db.execute(
+            sql`SELECT name FROM helpwell.issue_people WHERE id = ${input.assigneeId}`,
+          ),
+        )[0]?.name
+      : null;
+    notes.push(['assignee', { to: name ?? null }]);
   }
-  if (input.parentId !== undefined) {
+  if (input.parentId !== undefined && (input.parentId || null) !== current.parent_id) {
     if (input.parentId) await checkParent(db, input.parentId, id);
-    sets.push(sql`parent_id = ${input.parentId}`);
+    sets.push(sql`parent_id = ${input.parentId || null}`);
+    const keyOf = async (issueId: string | null) => {
+      if (!issueId) return null;
+      const n = rowsOf<{ number: number }>(
+        await db.execute(sql`SELECT number FROM helpwell.issues WHERE id = ${issueId}`),
+      )[0]?.number;
+      return n === undefined ? null : Number(n);
+    };
+    notes.push([
+      'parent',
+      { from: await keyOf(current.parent_id), to: await keyOf(input.parentId || null) },
+    ]);
   }
   if (input.statusId !== undefined && input.statusId !== current.status_id) {
     const statuses = await listIssueStatuses(db);
-    const status = statuses.find((s) => s.id === input.statusId);
+    // Ignore asks for Ignored by name: added to the board the first time it is needed.
+    let status = statuses.find((s) => s.id === input.statusId);
+    if (!status && input.statusId === IGNORED_ISSUE_STATUS) status = await ignoredStatus(db);
     if (!status) throw bad('That status is gone.');
-    sets.push(sql`status_id = ${status.id}`);
-    sets.push(status.closed ? sql`closed_at = COALESCE(closed_at, now())` : sql`closed_at = NULL`);
-    change.status = status;
+    if (status.id !== current.status_id) {
+      sets.push(sql`status_id = ${status.id}`);
+      sets.push(
+        status.closed ? sql`closed_at = COALESCE(closed_at, now())` : sql`closed_at = NULL`,
+      );
+      change.status = status;
+      notes.push([
+        'status',
+        { from: statuses.find((s) => s.id === current.status_id)?.name ?? null, to: status.name },
+      ]);
+    }
   }
   await db.execute(sql`UPDATE helpwell.issues SET ${sql.join(sets, sql`, `)} WHERE id = ${id}`);
+  for (const [action, detail] of notes) await remember(db, id, action, detail, actor.by);
   // The card on the roadmap follows the status.
   if (change.status?.roadmapStage && current.roadmap_item_id) {
     await db.execute(sql`
@@ -924,6 +1263,30 @@ export async function updateIssue(
     `);
   }
   return change;
+}
+
+/**
+ * Copy for coding agent: an open issue that sits before the Working column moves into it, so the
+ * board shows someone is on it. One already there, past it, or closed stays where it is. Returns
+ * what changed, or null when nothing moved.
+ */
+export async function startIssue(
+  db: Db,
+  id: string,
+  actor: IssueActor = {},
+): Promise<IssueChange | null> {
+  const statuses = await listIssueStatuses(db);
+  const working = startedStatus(statuses);
+  if (!working) return null;
+  const row = rowsOf<{ status_id: string }>(
+    await db.execute(
+      sql`SELECT status_id FROM helpwell.issues WHERE id = ${id} AND merged_into IS NULL`,
+    ),
+  )[0];
+  if (!row) return null;
+  const now = statuses.find((s) => s.id === row.status_id);
+  if (!now || now.closed || now.position >= working.position) return null;
+  return updateIssue(db, id, { statusId: working.id }, actor);
 }
 
 /** Dragging in the list: one level, in its new order, and the issue that moved. */
@@ -990,6 +1353,14 @@ export async function combineIssues(
   );
   if (!chosen.length) throw gone('Those issues');
   const kinds = [...new Set(chosen.map((c) => c.kind))];
+  const numbers = rowsOf<{ number: number }>(
+    await db.execute(sql`
+      SELECT number FROM helpwell.issues WHERE id IN (${sql.join(
+        chosen.map((c) => sql`${c.id}`),
+        sql`,`,
+      )}) ORDER BY number
+    `),
+  ).map((r) => Number(r.number));
   const made = await createIssue(db, {
     ...input,
     kind: input.kind ?? (kinds.length === 1 ? kinds[0] : 'bug'),
@@ -1009,6 +1380,7 @@ export async function combineIssues(
       last_seen = COALESCE((SELECT max(last_seen) FROM helpwell.issues WHERE parent_id = ${made}), last_seen)
     WHERE id = ${made}
   `);
+  await remember(db, made, 'combined', { numbers }, input.by);
   return made;
 }
 
@@ -1017,7 +1389,12 @@ export async function combineIssues(
  * fingerprints, occurrences and people move to `intoId`, and they answer as
  * it from then on.
  */
-export async function mergeIssues(db: Db, intoId: string, ids: string[]): Promise<boolean> {
+export async function mergeIssues(
+  db: Db,
+  intoId: string,
+  ids: string[],
+  actor: IssueActor = {},
+): Promise<boolean> {
   const into = rowsOf<{ id: string; parent_id: string | null }>(
     await db.execute(
       sql`SELECT id, parent_id FROM helpwell.issues WHERE id = ${intoId} AND merged_into IS NULL`,
@@ -1075,6 +1452,15 @@ export async function mergeIssues(db: Db, intoId: string, ids: string[]): Promis
     }
     await recount(tx as unknown as Db, intoId);
   });
+  const merged = rowsOf<{ number: number }>(
+    await db.execute(sql`
+      SELECT number FROM helpwell.issues WHERE merged_into = ${intoId} AND id IN (${sql.join(
+        others.map((id) => sql`${id}`),
+        sql`,`,
+      )}) ORDER BY number
+    `),
+  ).map((r) => Number(r.number));
+  if (merged.length) await remember(db, intoId, 'merged', { numbers: merged }, actor.by);
   return true;
 }
 
@@ -1159,6 +1545,7 @@ export async function recordCapturedErrors(
           ON CONFLICT (fingerprint) DO UPDATE SET issue_id = EXCLUDED.issue_id
         `);
       });
+      await remember(db, issueId, 'created', { origin: 'captured' }, 'helpwell');
       created.push(issueId);
     } else {
       const row = rowsOf<{ status_id: string }>(
@@ -1172,6 +1559,7 @@ export async function recordCapturedErrors(
           WHERE id = ${issueId}
         `);
         reopened.push(issueId);
+        await remember(db, issueId, 'returned', { to: open.name }, 'helpwell');
       }
     }
     await db.execute(sql`
@@ -1206,6 +1594,7 @@ export async function addConversationToIssue(
   db: Db,
   issueId: string,
   conversationId: string,
+  actor: IssueActor = {},
 ): Promise<boolean> {
   const conversation = rowsOf<{ contact_id: string | null }>(
     await db.execute(
@@ -1218,12 +1607,13 @@ export async function addConversationToIssue(
   )[0];
   if (!issue) return false;
   const target = issue.merged_into ?? issue.id;
-  await db.execute(sql`
+  const added = await db.execute(sql`
     INSERT INTO helpwell.issue_links (issue_id, kind, ref_id, contact_id)
     VALUES (${target}, 'conversation', ${conversationId}, ${conversation.contact_id})
-    ON CONFLICT DO NOTHING
+    ON CONFLICT DO NOTHING RETURNING issue_id
   `);
   await db.execute(sql`UPDATE helpwell.issues SET updated_at = now() WHERE id = ${target}`);
+  if (rowsOf(added).length) await remember(db, target, 'conversation', {}, actor.by);
   await recount(db, target);
   return true;
 }
@@ -1304,6 +1694,7 @@ export async function addIssueToRoadmap(
   db: Db,
   issueId: string,
   roadmapId: string,
+  actor: IssueActor = {},
 ): Promise<string> {
   const roadmaps = await listRoadmaps(db);
   const roadmap = roadmaps.find((r) => r.id === roadmapId);
@@ -1333,6 +1724,7 @@ export async function addIssueToRoadmap(
   await db.execute(
     sql`UPDATE helpwell.issues SET roadmap_item_id = ${itemId}, updated_at = now() WHERE id = ${issueId}`,
   );
+  await remember(db, issueId, 'roadmap', { roadmap: roadmap.name }, actor.by);
   return itemId;
 }
 
@@ -1412,7 +1804,20 @@ export async function setIssueGithub(
   db: Db,
   issueId: string,
   github: IssueGithub | null,
+  actor: IssueActor = {},
 ): Promise<void> {
+  const before = rowsOf<{ github: IssueGithub | string | null }>(
+    await db.execute(sql`SELECT github FROM helpwell.issues WHERE id = ${issueId}`),
+  )[0];
+  const was = before ? json<IssueGithub>(before.github) : null;
+  if (github && (!was || was.number !== github.number || was.repository !== github.repository))
+    await remember(
+      db,
+      issueId,
+      'github',
+      { repository: github.repository, number: github.number },
+      actor.by,
+    );
   await db.execute(sql`
     UPDATE helpwell.issues SET github = ${github ? JSON.stringify(github) : null}::jsonb,
       repository = ${github?.repository ?? null}, updated_at = now()
