@@ -667,6 +667,7 @@ describe('setup checklist status', () => {
         firstPage: 'https://acme.test/app',
         lastSeenAt: seen,
         lastPage: null,
+        sites: [],
       },
     });
     expect(status(f, 'widget')).toBe('done');
@@ -711,7 +712,7 @@ describe('setup checklist status', () => {
       published: 2,
       embedded: 2,
       collections: 1,
-      widget: { firstSeenAt: now, firstPage: null, lastSeenAt: now, lastPage: null },
+      widget: { firstSeenAt: now, firstPage: null, lastSeenAt: now, lastPage: null, sites: [] },
       answered: 1,
     });
     expect(checklistComplete(checklistSteps(required))).toBe(true);

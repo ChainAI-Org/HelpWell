@@ -9,9 +9,10 @@
  * document, because `helpwell sync` replaces that document from the repo.
  *
  * The widget sighting is written from the API route the widget calls on every
- * page load, so it has to cost nothing: one insert the first time, then at
- * most one small update an hour per process, and it never throws into the
- * request it rides on.
+ * page load, so it has to cost nothing: one small write the first time a site
+ * is seen, then at most one an hour per site and process, and it never throws
+ * into the request it rides on. Sites are kept apart, so a busy help center or
+ * a host's own preview never hides the customer's site from the checklist.
  */
 
 import { sql } from 'drizzle-orm';
@@ -22,11 +23,14 @@ const WIDGET_KEY = 'widget_seen';
 const CHECKLIST_KEY = 'checklist';
 const IDENTITY_KEY = 'identity_seen';
 
-/** How often one process refreshes "last seen". The first sighting is always written. */
+/** How often one process refreshes "last seen" for a site. A new site is always written. */
 const REFRESH_MS = 60 * 60 * 1000;
 
-/** When each database last had a sighting written by this process. */
-const lastWrite = new WeakMap<Db, number>();
+/** The most sites one sighting keeps: the most recently seen win. */
+const MAX_SITES = 20;
+
+/** When each database last had a sighting written by this process, per site (origin). */
+const lastWrite = new WeakMap<Db, Map<string, number>>();
 
 export interface WidgetSighting {
   /** The first time the widget loaded outside the help centre. */
@@ -35,6 +39,12 @@ export interface WidgetSighting {
   firstPage: string | null;
   lastSeenAt: Date;
   lastPage: string | null;
+  /**
+   * Each site (origin) the widget loaded on, most recent first, with the
+   * latest page there. A host can tell its own pages apart from the
+   * customer's with it, which the first and latest page alone cannot.
+   */
+  sites: { origin: string; page: string; seenAt: Date }[];
 }
 
 /**
@@ -68,26 +78,46 @@ export async function noteWidgetSeen(
 ): Promise<void> {
   try {
     const now = options.now ?? new Date();
-    const previous = lastWrite.get(db);
-    if (previous !== undefined && now.getTime() - previous < REFRESH_MS) return;
-
     const page = pageOf(request);
     if (page && options.helpCenterPath && isUnder(page, options.helpCenterPath)) return;
 
-    lastWrite.set(db, now.getTime());
+    // Throttled per site: one site's traffic never spends another site's write.
+    const origin = page ? new URL(page).origin : '';
+    let written = lastWrite.get(db);
+    if (!written) {
+      written = new Map();
+      lastWrite.set(db, written);
+    }
+    const previous = written.get(origin);
+    if (previous !== undefined && now.getTime() - previous < REFRESH_MS) return;
+    if (written.size >= 200) written.clear();
+    written.set(origin, now.getTime());
+
     const at = now.toISOString();
-    const first = JSON.stringify({
-      firstSeenAt: at,
-      firstPage: page,
+    const current = await read(db, WIDGET_KEY);
+    const sites = sitesOf(current?.sites).filter((site) => site.origin !== origin);
+    if (page) sites.unshift({ origin, page, seenAt: now });
+    const value = {
+      firstSeenAt: typeof current?.firstSeenAt === 'string' ? current.firstSeenAt : at,
+      firstPage:
+        typeof current?.firstSeenAt === 'string'
+          ? typeof current.firstPage === 'string'
+            ? current.firstPage
+            : null
+          : page,
       lastSeenAt: at,
       lastPage: page,
-    });
-    const last = JSON.stringify({ lastSeenAt: at, lastPage: page });
+      sites: sites.slice(0, MAX_SITES).map((site) => ({
+        origin: site.origin,
+        page: site.page,
+        seenAt: site.seenAt.toISOString(),
+      })),
+    };
+    const json = JSON.stringify(value);
     await db.execute(sql`
       INSERT INTO helpwell.install_state (key, value, updated_at)
-      VALUES (${WIDGET_KEY}, ${first}::jsonb, ${at})
-      ON CONFLICT (key) DO UPDATE
-        SET value = helpwell.install_state.value || ${last}::jsonb, updated_at = ${at}
+      VALUES (${WIDGET_KEY}, ${json}::jsonb, ${at})
+      ON CONFLICT (key) DO UPDATE SET value = ${json}::jsonb, updated_at = ${at}
     `);
   } catch {
     // A sighting is a nicety for the checklist. The widget's config must load.
@@ -174,7 +204,22 @@ export async function widgetSighting(db: Db): Promise<WidgetSighting | null> {
     firstPage: typeof value.firstPage === 'string' ? value.firstPage : null,
     lastSeenAt: dateOf(value.lastSeenAt) ?? firstSeenAt,
     lastPage: typeof value.lastPage === 'string' ? value.lastPage : null,
+    sites: sitesOf(value.sites),
   };
+}
+
+/** The stored sites, well formed and most recent first. */
+function sitesOf(value: unknown): WidgetSighting['sites'] {
+  if (!Array.isArray(value)) return [];
+  const sites: WidgetSighting['sites'] = [];
+  for (const item of value as unknown[]) {
+    if (!item || typeof item !== 'object') continue;
+    const { origin, page, seenAt } = item as Record<string, unknown>;
+    const at = dateOf(seenAt);
+    if (typeof origin === 'string' && typeof page === 'string' && at)
+      sites.push({ origin, page, seenAt: at });
+  }
+  return sites.sort((a, b) => b.seenAt.getTime() - a.seenAt.getTime());
 }
 
 export async function checklistState(db: Db): Promise<ChecklistState> {
@@ -239,18 +284,21 @@ async function read(db: Db, key: string): Promise<Record<string, unknown> | null
 /**
  * The page the widget loaded on, from the Referer the browser sent with the
  * config request: origin and path only, so a query string's token never lands
- * in the database. Null when there is none, or it is not a web URL.
+ * in the database. A site whose Referrer-Policy sends none (no-referrer) still
+ * sends Origin on the widget's cross-site calls, which names the site without
+ * its path. Null when neither says, or it is not a web URL.
  */
 function pageOf(request: Request): string | null {
-  const referer = request.headers.get('referer');
-  if (!referer) return null;
-  try {
-    const url = new URL(referer);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-    return `${url.origin}${url.pathname}`.slice(0, 500);
-  } catch {
-    return null;
+  for (const header of ['referer', 'origin']) {
+    const value = request.headers.get(header);
+    if (!value || value === 'null') continue;
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
+      return `${url.origin}${url.pathname}`.slice(0, 500);
+    } catch {}
   }
+  return null;
 }
 
 function isUnder(page: string, mount: string): boolean {

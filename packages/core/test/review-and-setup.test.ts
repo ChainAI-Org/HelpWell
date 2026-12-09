@@ -171,6 +171,37 @@ describe('the widget sighting', () => {
     expect(later?.lastPage).toBe('https://acme.test/app/other');
   });
 
+  it('keeps each site apart, so a busy help center never hides the real site', async () => {
+    const db = (await freshDb()).db;
+    // The host's own help center takes the hour's write first...
+    await noteWidgetSeen(db, request('https://acme.help.example/billing'));
+    // ...and the customer's site is still written, within the same hour.
+    await noteWidgetSeen(db, request('https://acme.test/app'));
+    await noteWidgetSeen(db, request('https://acme.help.example/other'));
+    const seen = await widgetSighting(db);
+    expect(seen?.firstPage).toBe('https://acme.help.example/billing');
+    expect(seen?.sites.map((site) => site.origin).sort()).toEqual([
+      'https://acme.help.example',
+      'https://acme.test',
+    ]);
+    expect(seen?.sites.find((site) => site.origin === 'https://acme.test')?.page).toBe(
+      'https://acme.test/app',
+    );
+  });
+
+  it('names the site from Origin when the page sends no Referer', async () => {
+    const db = (await freshDb()).db;
+    await noteWidgetSeen(
+      db,
+      new Request('http://localhost/api/helpwell/config', {
+        headers: { origin: 'https://app.acme.test' },
+      }),
+    );
+    const seen = await widgetSighting(db);
+    expect(seen?.firstPage).toBe('https://app.acme.test/');
+    expect(seen?.sites[0]?.origin).toBe('https://app.acme.test');
+  });
+
   it('is recorded when the widget asks the API for its config', async () => {
     const db = (await freshDb()).db;
     const api = createHelpWellHandler({ db, basePath: '/api/helpwell' });
