@@ -19,6 +19,7 @@ let t: TestDb;
 let db: Db;
 let calls: { method: string; url: string; body: unknown }[];
 let visitor: Client;
+let another: Client;
 let admin: Client;
 let nextNumber = 41;
 
@@ -99,6 +100,7 @@ beforeEach(async () => {
     githubFetch: fakeGithub,
   });
   visitor = client(handler, { ip: '203.0.113.5' });
+  another = client(handler, { ip: '198.51.100.7' });
   admin = client(handler, { adminToken: ADMIN });
 });
 
@@ -135,6 +137,14 @@ describe('POST /errors', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('keeps nothing a robot reports', async () => {
+    const response = await visitor.call('/errors', {
+      body: report('Crawled'),
+      headers: { 'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1)' },
+    });
+    expect(await response.json()).toEqual({ kept: 0 });
+  });
+
   it('keeps nothing when error capture is off', async () => {
     await new SettingsStore(db).update({ issues: { captureErrors: false } });
     const response = await visitor.call('/errors', { body: report('Off') });
@@ -160,9 +170,12 @@ describe('POST /errors', () => {
     expect(await listIssues(db, { prefix: 'ACME' })).toHaveLength(0);
   });
 
-  it('sends a new error to GitHub straight away in auto mode', async () => {
+  it('sends an error to GitHub in auto mode once it is a bug, never as a warning', async () => {
     await new SettingsStore(db).update({ issues: { githubMode: 'auto' } });
     await visitor.call('/errors', { body: report('Checkout crashed') });
+    // One person so far: a warning, kept quiet.
+    expect(calls).toHaveLength(0);
+    await another.call('/errors', { body: report('Checkout crashed') });
     const created = calls.find(
       (c) => c.method === 'POST' && c.url.endsWith('/repos/acme/app/issues'),
     );

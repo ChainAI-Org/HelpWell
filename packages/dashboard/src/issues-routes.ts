@@ -254,6 +254,8 @@ export async function issuesScreens(
     path: filters.path || undefined,
     q: filters.q || undefined,
     sort: filters.sort,
+    // A caught error that is still a one-off warning is not shown: only what is clearly a bug.
+    tier: 'bug' as const,
   };
   const issues = await listIssues(db, { ...listOptions, status: filters.status });
   // The open board also shows the Completed column, with what was closed most recently.

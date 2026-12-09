@@ -792,7 +792,7 @@ export function issuePanel(
         : issue.origin === 'github'
           ? `Came in from GitHub ${relativeTime(issue.createdAt, dates)}.`
           : `Added by the team ${relativeTime(issue.createdAt, dates)}.`
-  }${issue.regressedAt ? ` It came back after a fix ${relativeTime(issue.regressedAt, dates)}.` : ''}</p>`;
+  }${issue.regressedAt ? ` It came back after a fix ${relativeTime(issue.regressedAt, dates)}.` : ''}${issue.tier === 'bug' && issue.tierReason ? ` ${issue.tierReason}` : ''}</p>`;
 
   const activity = activitySection(context, issue, {
     edit,

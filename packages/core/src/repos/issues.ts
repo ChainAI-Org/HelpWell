@@ -26,6 +26,7 @@ import { HelpWellError } from '../errors.js';
 import { idPrefix, newId } from '../ids.js';
 import {
   type CapturedError,
+  classifyCaptured,
   errorFingerprint,
   errorTitle,
   FIRST_ISSUE_STATUS,
@@ -37,14 +38,17 @@ import {
   ISSUE_REF,
   ISSUE_ROADMAP_STAGES,
   ISSUE_STATUS_COLORS,
+  ISSUE_TIERS,
   type IssueKind,
   type IssueOrigin,
   type IssueRoadmapStage,
   type IssueStatus,
   type IssueStatusColor,
+  type IssueTier,
   issueKey,
   MAX_ISSUE_STATUSES,
   numberFromKey,
+  onOtherSite,
 } from '../issues/model.js';
 import { listRoadmaps } from './roadmap.js';
 
@@ -93,6 +97,12 @@ export interface IssueSummary {
   regressedAt: Date | null;
   closedAt: Date | null;
   createdAt: Date;
+  /** A caught error is a Bug or a quiet Warning; null for anything else. */
+  tier: IssueTier | null;
+  /** Why it is that tier, in a sentence. */
+  tierReason: string | null;
+  /** The team moved it by hand, so the counts never move it back. */
+  tierSet: boolean;
 }
 
 export interface IssueOccurrence {
@@ -183,6 +193,8 @@ type IssueRow = {
   regressed_at: string | Date | null;
   closed_at: string | Date | null;
   created_at: string | Date;
+  tier?: IssueTier | null;
+  tier_set?: boolean | null;
 };
 
 const date = (value: string | Date) => (value instanceof Date ? value : new Date(value));
@@ -486,6 +498,8 @@ export interface ListIssuesOptions extends IssueReadOptions {
   parentId?: string;
   /** Only issues seen on this page (a path such as `/checkout`). */
   path?: string;
+  /** `bug`: everything but Warnings (what the Issues list shows); `warning`: only Warnings. */
+  tier?: IssueTier;
   limit?: number;
 }
 
@@ -555,6 +569,29 @@ function toSummary(row: IssueRow, statuses: IssueStatus[], prefix: string): Issu
     regressedAt: maybeDate(row.regressed_at),
     closedAt: maybeDate(row.closed_at),
     createdAt: date(row.created_at),
+    ...tierOf(row),
+  };
+}
+
+/** The tier an issue shows and why: the team's choice, or what its counts say. */
+function tierOf(row: IssueRow): Pick<IssueSummary, 'tier' | 'tierReason' | 'tierSet'> {
+  const tier = row.tier === 'bug' || row.tier === 'warning' ? row.tier : null;
+  if (!tier) return { tier: null, tierReason: null, tierSet: false };
+  if (row.tier_set)
+    return {
+      tier,
+      tierReason: tier === 'bug' ? 'The team marked it a bug.' : 'The team marked it a warning.',
+      tierSet: true,
+    };
+  const detail = json<Record<string, unknown>>(row.detail) ?? {};
+  return {
+    tier,
+    tierReason: classifyCaptured({
+      people: Number(row.people),
+      conversations: Number(row.conversations ?? 0),
+      otherSite: detail.party === 'other',
+    }).reason,
+    tierSet: false,
   };
 }
 
@@ -576,6 +613,8 @@ export async function listIssues(db: Db, options: ListIssuesOptions): Promise<Is
   } else if (status !== 'all') where.push(sql`i.status_id = ${status}`);
   if (options.kind) where.push(sql`i.kind = ${options.kind}`);
   if (options.path) where.push(sql`i.path = ${options.path}`);
+  if (options.tier === 'warning') where.push(sql`i.tier = 'warning'`);
+  else if (options.tier === 'bug') where.push(sql`i.tier IS DISTINCT FROM 'warning'`);
   if (options.assignee === 'none') where.push(sql`i.assignee_id IS NULL`);
   else if (options.assignee) where.push(sql`i.assignee_id = ${options.assignee}`);
   if (options.parentId) where.push(sql`i.parent_id = ${options.parentId}`);
@@ -669,7 +708,7 @@ export async function getIssue(
     `),
     db.execute(sql`
       SELECT id, actor, action, detail, at FROM helpwell.issue_history
-      WHERE issue_id = ${row.id} ORDER BY at DESC LIMIT 200
+      WHERE issue_id = ${row.id} ORDER BY at DESC, seq DESC LIMIT 200
     `),
   ]);
   const comments: IssueComment[] = rowsOf<{
@@ -824,17 +863,83 @@ export async function searchIssues(
 export async function openIssueCount(db: Db): Promise<number> {
   const result = await db.execute(sql`
     SELECT count(*) AS n FROM helpwell.issues i
-    WHERE i.merged_into IS NULL AND i.parent_id IS NULL
+    WHERE i.merged_into IS NULL AND i.parent_id IS NULL AND i.tier IS DISTINCT FROM 'warning'
       AND i.status_id NOT IN (SELECT id FROM helpwell.issue_statuses WHERE closed)
   `);
   return Number(rowsOf<{ n: number | string }>(result)[0]?.n ?? 0);
+}
+
+/** Open Warnings, for the Warnings tab's count. */
+export async function openWarningCount(db: Db): Promise<number> {
+  const result = await db.execute(sql`
+    SELECT count(*) AS n FROM helpwell.issues i
+    WHERE i.merged_into IS NULL AND i.tier = 'warning'
+      AND i.status_id NOT IN (SELECT id FROM helpwell.issue_statuses WHERE closed)
+  `);
+  return Number(rowsOf<{ n: number | string }>(result)[0]?.n ?? 0);
+}
+
+/**
+ * Sort a caught error again from its counts, unless the team chose. Returns
+ * true when it just became a Bug.
+ */
+async function retier(db: Db, issueId: string): Promise<boolean> {
+  const row = rowsOf<{
+    origin: IssueOrigin;
+    tier: IssueTier | null;
+    tier_set: boolean;
+    people: number;
+    detail: Record<string, unknown> | string | null;
+    conversations: number | string;
+  }>(
+    await db.execute(sql`
+      SELECT i.origin, i.tier, i.tier_set, i.people, i.detail,
+        (SELECT count(*) FROM helpwell.issue_links l WHERE l.issue_id = i.id) AS conversations
+      FROM helpwell.issues i WHERE i.id = ${issueId}
+    `),
+  )[0];
+  if (row?.origin !== 'captured' || row.tier_set) return false;
+  const detail = json<Record<string, unknown>>(row.detail) ?? {};
+  const { tier } = classifyCaptured({
+    people: Number(row.people),
+    conversations: Number(row.conversations),
+    otherSite: detail.party === 'other',
+  });
+  if (tier === row.tier) return false;
+  await db.execute(sql`UPDATE helpwell.issues SET tier = ${tier} WHERE id = ${issueId}`);
+  if (row.tier && tier === 'bug') await remember(db, issueId, 'promoted', {}, 'helpwell');
+  return tier === 'bug' && row.tier === 'warning';
+}
+
+/**
+ * The team moves a caught error to Bug or Warning by hand; the choice sticks
+ * whatever the counts say later. False when there is no such caught error.
+ */
+export async function setIssueTier(
+  db: Db,
+  id: string,
+  tier: IssueTier,
+  actor: IssueActor = {},
+): Promise<boolean> {
+  if (!(ISSUE_TIERS as readonly string[]).includes(tier)) throw bad('Pick Bug or Warning.');
+  const row = rowsOf<{ tier: IssueTier | null }>(
+    await db.execute(
+      sql`SELECT tier FROM helpwell.issues WHERE id = ${id} AND origin = 'captured' AND merged_into IS NULL`,
+    ),
+  )[0];
+  if (!row) return false;
+  await db.execute(
+    sql`UPDATE helpwell.issues SET tier = ${tier}, tier_set = true, updated_at = now() WHERE id = ${id}`,
+  );
+  if (row.tier !== tier) await remember(db, id, 'tier', { to: tier }, actor.by);
+  return true;
 }
 
 /** The pages issues were seen on, busiest first: for the list's Page filter. */
 export async function listIssuePages(db: Db): Promise<{ path: string; count: number }[]> {
   const result = await db.execute(sql`
     SELECT path, count(*) AS n FROM helpwell.issues
-    WHERE merged_into IS NULL AND path IS NOT NULL AND path <> ''
+    WHERE merged_into IS NULL AND path IS NOT NULL AND path <> '' AND tier IS DISTINCT FROM 'warning'
     GROUP BY path ORDER BY count(*) DESC, path ASC LIMIT 50
   `);
   return rowsOf<{ path: string; n: number | string }>(result).map((r) => ({
@@ -916,6 +1021,10 @@ export function historyText(
       return 'added a conversation';
     case 'returned':
       return 'saw it come back, so it reopened';
+    case 'tier':
+      return detail.to === 'warning' ? 'marked it a warning' : 'marked it a bug';
+    case 'promoted':
+      return 'made it a bug: it stopped being a one-off';
     default:
       return action;
   }
@@ -1486,6 +1595,8 @@ export interface RecordErrorsOptions {
   /** Reopen a closed issue that comes back. */
   reopenOnReturn: boolean;
   now?: Date;
+  /** The page the widget ran on (its origin), to tell the site's own scripts from others'. */
+  page?: string | null;
 }
 
 /** Each issue keeps this many of its newest occurrences. */
@@ -1500,7 +1611,13 @@ export async function recordCapturedErrors(
   db: Db,
   errors: CapturedError[],
   options: RecordErrorsOptions,
-): Promise<{ issueIds: string[]; created: string[]; reopened: string[] }> {
+): Promise<{
+  issueIds: string[];
+  created: string[];
+  reopened: string[];
+  /** Issues that are Bugs now and were not before: new ones that start as bugs, and promoted Warnings. */
+  bugs: string[];
+}> {
   const now = options.now ?? new Date();
   const touched = new Set<string>();
   const created: string[] = [];
@@ -1516,6 +1633,11 @@ export async function recordCapturedErrors(
       line: error.line,
       column: error.column,
       browser: error.browser,
+      // own or other: whether the script that threw is on the page's own site.
+      party: (() => {
+        const other = onOtherSite(error.source, options.page ?? null);
+        return other === null ? null : other ? 'other' : 'own';
+      })(),
     };
     let issueId = rowsOf<{ issue_id: string }>(
       await db.execute(
@@ -1536,9 +1658,10 @@ export async function recordCapturedErrors(
         const number = await nextNumber(tx as unknown as Db);
         await tx.execute(sql`
           INSERT INTO helpwell.issues (id, number, kind, origin, title, message, detail, path, status_id,
-            occurrences, first_seen, last_seen)
+            occurrences, first_seen, last_seen, tier)
           VALUES (${id}, ${number}, 'bug', 'captured', ${errorTitle(error)}, ${error.message},
-            ${JSON.stringify(detail)}::jsonb, ${error.path}, ${open.id}, 0, ${now.toISOString()}, ${now.toISOString()})
+            ${JSON.stringify(detail)}::jsonb, ${error.path}, ${open.id}, 0, ${now.toISOString()}, ${now.toISOString()},
+            ${classifyCaptured({ people: 1, conversations: 0, otherSite: detail.party === 'other' }).tier})
         `);
         await tx.execute(sql`
           INSERT INTO helpwell.issue_fingerprints (fingerprint, issue_id) VALUES (${fingerprint}, ${id})
@@ -1584,7 +1707,24 @@ export async function recordCapturedErrors(
     await recount(db, issueId);
     touched.add(issueId);
   }
-  return { issueIds: [...touched], created, reopened };
+  // Sorted again from the new counts: a second person makes a Warning a Bug.
+  const bugs: string[] = [];
+  for (const id of touched) {
+    const promoted = await retier(db, id);
+    if (promoted) bugs.push(id);
+  }
+  if (created.length) {
+    const fresh = rowsOf<{ id: string }>(
+      await db.execute(sql`
+        SELECT id FROM helpwell.issues WHERE tier = 'bug' AND id IN (${sql.join(
+          created.map((id) => sql`${id}`),
+          sql`,`,
+        )})
+      `),
+    ).map((r) => r.id);
+    for (const id of fresh) if (!bugs.includes(id)) bugs.push(id);
+  }
+  return { issueIds: [...touched], created, reopened, bugs };
 }
 
 /* ------------------------------------------------------------ conversations */
@@ -1614,6 +1754,8 @@ export async function addConversationToIssue(
   `);
   await db.execute(sql`UPDATE helpwell.issues SET updated_at = now() WHERE id = ${target}`);
   if (rowsOf(added).length) await remember(db, target, 'conversation', {}, actor.by);
+  // Someone contacted support about it: a Warning becomes a Bug.
+  await retier(db, target);
   await recount(db, target);
   return true;
 }

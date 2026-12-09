@@ -53,6 +53,7 @@ function summary(issue: IssueSummary) {
     estimate: issue.estimate,
     github: issue.github?.url ?? null,
     lastSeen: issue.lastSeen.toISOString(),
+    ...(issue.tier ? { why: issue.tierReason } : {}),
   };
 }
 
@@ -69,6 +70,8 @@ export async function listIssuesTool(db: Db, args: ToolArgs) {
     ...(sort ? { sort } : {}),
     ...(str(args, 'query') ? { q: str(args, 'query') } : {}),
     ...(str(args, 'page') ? { path: str(args, 'page') } : {}),
+    // One-off warnings stay out of sight: only what is clearly a bug, as in the dashboard.
+    tier: 'bug',
     limit,
   });
   return list.map(summary);

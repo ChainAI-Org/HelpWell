@@ -862,6 +862,8 @@ export const issues = hw.table('issues', {
   lastSeen: timestamp('last_seen', { withTimezone: true }).defaultNow().notNull(),
   mergedInto: text('merged_into'),
   sortPosition: integer('sort_position'),
+  tier: text('tier').$type<'bug' | 'warning'>(),
+  tierSet: boolean('tier_set').notNull().default(false),
   regressedAt: timestamp('regressed_at', { withTimezone: true }),
   closedAt: timestamp('closed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -882,6 +884,7 @@ export const issueHistory = hw.table('issue_history', {
   issueId: text('issue_id').notNull(),
   actor: text('actor'),
   action: text('action').notNull(),
+  seq: bigserial('seq', { mode: 'number' }),
   detail: jsonb('detail').$type<Record<string, unknown>>().notNull().default({}),
   at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
 });

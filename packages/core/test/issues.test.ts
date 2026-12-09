@@ -11,6 +11,7 @@ import {
   capturedError,
   errorFingerprint,
   firstFrame,
+  isBot,
   isNoise,
   numberFromKey,
   repositoryName,
@@ -41,6 +42,7 @@ import {
   saveIssuePerson,
   saveIssueStatuses,
   searchIssues,
+  setIssueTier,
   startIssue,
   updateIssue,
 } from '../src/repos/issues.js';
@@ -218,19 +220,84 @@ describe('comments and history', () => {
   });
 });
 
+describe('Bug or Warning', () => {
+  it('keeps a one-off error as a warning, and makes it a bug when a second person hits it', async () => {
+    const one = {
+      person: 'anon_1',
+      contactId: null,
+      reopenOnReturn: true,
+      page: 'https://app.example',
+    };
+    const first = await recordCapturedErrors(db, [error('boom')], one);
+    expect(first.bugs).toEqual([]);
+    const id = first.issueIds[0]!;
+    expect((await getIssue(db, id, opts))?.tier).toBe('warning');
+    expect(await listIssues(db, { ...opts, tier: 'bug' })).toHaveLength(0);
+    expect(await listIssues(db, { ...opts, tier: 'warning' })).toHaveLength(1);
+    expect(await openIssueCount(db)).toBe(0);
+    const second = await recordCapturedErrors(db, [error('boom')], { ...one, person: 'anon_2' });
+    expect(second.bugs).toEqual([id]);
+    const issue = await getIssue(db, id, opts);
+    expect(issue).toMatchObject({
+      tier: 'bug',
+      tierReason: 'Your code threw this error for 2 people.',
+    });
+    expect(issue?.history[0]?.text).toBe('made it a bug: it stopped being a one-off');
+  });
+
+  it('keeps another site’s script a warning, and the team’s choice sticks', async () => {
+    const options = {
+      person: 'anon_1',
+      contactId: null,
+      reopenOnReturn: true,
+      page: 'https://app.example',
+    };
+    const other = error('cdn broke', {
+      source: 'https://cdn.other.example/x.js',
+      stack: 'Error: cdn broke\n    at x (https://cdn.other.example/x.js:1:1)',
+    });
+    const { issueIds } = await recordCapturedErrors(db, [other], options);
+    await recordCapturedErrors(db, [other], { ...options, person: 'anon_2' });
+    const id = issueIds[0]!;
+    expect((await getIssue(db, id, opts))?.tierReason).toMatch(/another site/);
+    expect(await setIssueTier(db, id, 'bug', { by: 'Ada' })).toBe(true);
+    await recordCapturedErrors(db, [other], { ...options, person: 'anon_3' });
+    expect(await getIssue(db, id, opts)).toMatchObject({ tier: 'bug', tierSet: true });
+    // A hand-made issue has no tier.
+    expect(await setIssueTier(db, await createIssue(db, { title: 'x' }), 'bug')).toBe(false);
+  });
+
+  it('drops web view, extension and non-address scripts as noise, and robots', () => {
+    const at = (message: string, source: string | null = null) =>
+      isNoise(capturedError({ message, source })!);
+    expect(at('Error invoking postMessage: Java object is gone')).toBe(true);
+    expect(at('Extension context invalidated.')).toBe(true);
+    expect(at('x is undefined', 'navigation_performance_logger_android')).toBe(true);
+    expect(at('x is undefined', 'https://app.example/main.js')).toBe(false);
+    expect(isBot('Mozilla/5.0 (compatible; Googlebot/2.1)')).toBe(true);
+    expect(isBot('Mozilla/5.0 (Macintosh) Chrome/131')).toBe(false);
+  });
+});
+
 describe('page filter', () => {
   it('lists the pages issues were seen on and filters by one', async () => {
     const options = { person: 'anon_1', contactId: null, reopenOnReturn: true };
     await recordCapturedErrors(db, [error('a', { path: '/checkout' })], options);
     await recordCapturedErrors(db, [error('b', { path: '/checkout' })], options);
     await recordCapturedErrors(db, [error('c', { path: '/settings' })], options);
+    // Warnings (one person each) are not listed; a second person makes them bugs.
+    expect(await listIssuePages(db)).toEqual([]);
+    const two = { ...options, person: 'anon_2' };
+    await recordCapturedErrors(db, [error('a', { path: '/checkout' })], two);
+    await recordCapturedErrors(db, [error('b', { path: '/checkout' })], two);
+    await recordCapturedErrors(db, [error('c', { path: '/settings' })], two);
     expect(await listIssuePages(db)).toEqual([
       { path: '/checkout', count: 2 },
       { path: '/settings', count: 1 },
     ]);
     expect(await listIssues(db, { ...opts, path: '/settings' })).toHaveLength(1);
     const found = (await listIssues(db, { ...opts, path: '/settings' }))[0]!;
-    expect((await getIssue(db, found.id, opts))?.history[0]?.text).toBe('found it on the page');
+    expect((await getIssue(db, found.id, opts))?.history.at(-1)?.text).toBe('found it on the page');
   });
 });
 

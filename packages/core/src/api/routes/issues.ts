@@ -21,7 +21,10 @@ import {
   browserOf,
   capturedError,
   ISSUE_KINDS,
+  ISSUE_TIERS,
   type IssueKind,
+  type IssueTier,
+  isBot,
   isNoise,
 } from '../../issues/model.js';
 import {
@@ -51,6 +54,7 @@ import {
   saveIssuePerson,
   saveIssueStatuses,
   searchIssues,
+  setIssueTier,
   startIssue,
   type UpdateIssueInput,
   updateIssue,
@@ -110,6 +114,8 @@ export function issueRoutes(router: Router<RequestContext>): Router<RequestConte
 
   router.post('/errors', async ({ context }) => {
     if (!context.settings.issues.captureErrors) return json({ kept: 0 });
+    // Crawlers, uptime checks and test robots are not people.
+    if (isBot(context.request.headers.get('user-agent'))) return json({ kept: 0 });
     const body = await readJson<{ errors?: unknown }>(context.request);
     const list = Array.isArray(body.errors) ? body.errors.slice(0, 10) : [];
     const browser = browserOf(context.request.headers.get('user-agent'));
@@ -126,8 +132,10 @@ export function issueRoutes(router: Router<RequestContext>): Router<RequestConte
       person,
       contactId: context.peekContactId(),
       reopenOnReturn: context.settings.issues.reopenOnReturn,
+      page: context.request.headers.get('origin') ?? context.request.headers.get('referer'),
     });
-    await autoSend(context, result.created);
+    // Only Bugs go to GitHub on their own: a Warning goes once it becomes one.
+    await autoSend(context, result.bugs);
     return json({ kept: errors.length });
   });
 
@@ -169,6 +177,9 @@ export function issueRoutes(router: Router<RequestContext>): Router<RequestConte
         kind: kind ? (oneOf(kind, ISSUE_KINDS, 'kind') as IssueKind) : undefined,
         assignee: query.get('assignee') || undefined,
         path: query.get('path') || undefined,
+        tier: query.get('tier')
+          ? (oneOf(query.get('tier'), ISSUE_TIERS, 'tier') as IssueTier)
+          : undefined,
         q: query.get('q') || undefined,
         sort: query.get('sort') ? oneOf(query.get('sort'), SORTS, 'sort') : undefined,
         includeSubIssues: query.get('subIssues') === 'true',
@@ -295,6 +306,18 @@ export function issueRoutes(router: Router<RequestContext>): Router<RequestConte
     if (body.kind !== undefined) patch.kind = oneOf(body.kind, ISSUE_KINDS, 'kind') as IssueKind;
     const change = await updateIssue(context.db, issue.id, patch, { by: byOf(body) });
     if (change) await pushIssueChange(context.db, issue.id, change, syncOptions(context));
+    return json(await getIssue(context.db, issue.id, prefixOf(context)));
+  });
+
+  // Bug or Warning, by hand: the choice sticks.
+  router.post('/admin/issues/:id/tier', async ({ params, context }) => {
+    requireAdmin(context);
+    const body = await readJson<Record<string, unknown>>(context.request);
+    const issue = await getIssue(context.db, params.id!, prefixOf(context));
+    if (!issue) throw new HelpWellError('not_found', 'No such issue');
+    const tier = oneOf(body.tier, ISSUE_TIERS, 'tier') as IssueTier;
+    if (!(await setIssueTier(context.db, issue.id, tier, { by: byOf(body) })))
+      throw new HelpWellError('bad_request', 'Only a caught error is a Bug or a Warning.');
     return json(await getIssue(context.db, issue.id, prefixOf(context)));
   });
 

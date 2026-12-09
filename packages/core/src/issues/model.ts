@@ -158,15 +158,117 @@ export function capturedError(input: unknown): CapturedError | null {
   };
 }
 
+const NOISE_MESSAGES = [
+  // The browser's own note that a layout settled in more than one pass: harmless.
+  /ResizeObserver loop/i,
+  // A script on another site failed and the browser hides which one and why.
+  /^(uncaught\s+)?script error\.?$/i,
+  // Android and iOS apps' web views calling into their own code after it went away.
+  /java object is gone/i,
+  /error invoking postMessage/i,
+  /__gCrWeb|__firefox__|webkit\.messageHandlers|window\.ethereum/i,
+  // A browser extension's own page talking to itself.
+  /extension context invalidated/i,
+];
+
+const EXTENSION = /(chrome|moz|safari(-web)?|ms-browser|edge)-extension:\/\//i;
+
 /**
- * Browser noise that is never the app's own problem: extensions, cross-origin
- * scripts the browser will not describe, and ResizeObserver's warning.
+ * Noise that is never the app's own problem, dropped before it is stored: the
+ * browser's harmless notes, cross-origin scripts the browser will not
+ * describe, browser extensions, and scripts an app's web view puts into the
+ * page (a source that is not an address).
  */
 export function isNoise(error: CapturedError): boolean {
-  if (/^Script error\.?$/i.test(error.message)) return true;
-  if (/ResizeObserver loop/i.test(error.message)) return true;
-  const where = `${error.source ?? ''}\n${error.stack ?? ''}`;
-  return /(chrome|moz|safari(-web)?)-extension:\/\//i.test(where);
+  const message = error.message.trim();
+  if (NOISE_MESSAGES.some((re) => re.test(message))) return true;
+  const source = (error.source ?? '').trim();
+  if (EXTENSION.test(source) || EXTENSION.test(error.stack ?? '')) return true;
+  if (source && !/^(https?:|blob:|\/)/i.test(source)) return true;
+  return false;
+}
+
+/** Crawlers, uptime checks and test robots: not people, so what they hit is never an issue. */
+export function isBot(userAgent: string | null | undefined): boolean {
+  if (!userAgent) return false;
+  return /bot\b|crawl|spider|slurp|headless|lighthouse|pagespeed|gtmetrix|pingdom|uptime|puppeteer|playwright|phantomjs|selenium|webdriver|prerender/i.test(
+    userAgent,
+  );
+}
+
+/** A site without `www.` and down to its last two names: app.acme.com and cdn.acme.com are one. */
+export function siteOf(host: string): string {
+  const parts = host
+    .toLowerCase()
+    .replace(/^www\./, '')
+    .split('.');
+  if (parts.length <= 2) return parts.join('.');
+  // co.uk, com.au and the like keep three names.
+  const two = parts.slice(-2);
+  const three = /^(co|com|org|net|ac|gov|edu)$/.test(two[0]!) && two[1]!.length === 2;
+  return parts.slice(three ? -3 : -2).join('.');
+}
+
+/** Whether a script's address is on another site than the page it ran on; null when unknown. */
+export function onOtherSite(address: string | null, page: string | null): boolean | null {
+  if (!address || !page) return null;
+  try {
+    const base = new URL(page);
+    const target = new URL(address, base);
+    if (!/^https?:$/.test(target.protocol)) return null;
+    return siteOf(target.hostname) !== siteOf(base.hostname);
+  } catch {
+    return null;
+  }
+}
+
+/* ------------------------------------------------------------- Bug or Warning */
+
+/**
+ * A caught error is a Bug or a quiet Warning. A Warning is kept, but it is not
+ * in the Issues list (it has its own Warnings tab) and never goes to GitHub on
+ * its own. It becomes a Bug when signals stack up: the app's own code threw it
+ * for two or more people, or someone contacted support about it. An error from
+ * a script on another site stays a Warning. When the team moves it by hand,
+ * their choice stands.
+ */
+export const ISSUE_TIERS = ['bug', 'warning'] as const;
+export type IssueTier = (typeof ISSUE_TIERS)[number];
+
+/** People it takes for the app's own error to count as a bug on numbers alone. */
+export const TIER_PEOPLE = 2;
+
+export interface TierResult {
+  tier: IssueTier;
+  reason: string;
+}
+
+export function classifyCaptured(input: {
+  people: number;
+  conversations: number;
+  /** The script that threw is on another site than the page. */
+  otherSite: boolean;
+}): TierResult {
+  const n = Math.max(1, Math.round(input.people || 1));
+  if (input.conversations > 0)
+    return {
+      tier: 'bug',
+      reason:
+        input.conversations === 1
+          ? 'Someone contacted support after hitting it.'
+          : `${input.conversations} conversations came in from people who hit it.`,
+    };
+  if (input.otherSite)
+    return {
+      tier: 'warning',
+      reason: 'It comes from a script on another site, not your own code.',
+    };
+  if (n >= TIER_PEOPLE)
+    return { tier: 'bug', reason: `Your code threw this error for ${n} people.` };
+  return {
+    tier: 'warning',
+    reason: 'Only 1 person so far. It becomes a bug when one more person hits it.',
+  };
 }
 
 /**
