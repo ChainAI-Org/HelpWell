@@ -228,13 +228,6 @@ const SECTION_TABS: Partial<
       { key: 'evals', label: 'Test', href: '/evals' },
     ],
   },
-  issues: {
-    title: 'Issues',
-    tabs: [
-      { key: 'issues', label: 'Issues', href: '/issues' },
-      { key: 'issues', label: 'Settings', href: '/issues/settings' },
-    ],
-  },
   settings: {
     title: 'Settings',
     tabs: [

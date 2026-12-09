@@ -19,10 +19,13 @@ import { isHelpWellError } from '@helpwell/core';
 import type { Db } from '@helpwell/core/db';
 import {
   addConversationToIssue,
+  addIssueComment,
   addIssueToRoadmap,
   combineIssues,
   createIssue,
+  editIssueComment,
   findGithubProject,
+  fixedStatus,
   type GithubAccess,
   type GithubPerson,
   getConversation,
@@ -33,7 +36,9 @@ import {
   type IssueSummary,
   type IssueSyncOptions,
   issueDraftFromConversation,
+  issueIdOfComment,
   issueRepository,
+  listIssuePages,
   listIssuePeople,
   listIssueStatuses,
   listIssues,
@@ -44,10 +49,13 @@ import {
   orderIssues,
   projectFromUrl,
   pushIssueChange,
+  removeIssueComment,
   removeIssuePerson,
+  reopenStatus,
   saveIssuePerson,
   saveIssueStatuses,
   sendIssueToGithub,
+  startIssue,
   updateIssue,
 } from '@helpwell/core/repos';
 import type { Settings, SettingsStore } from '@helpwell/core/settings';
@@ -58,6 +66,7 @@ import {
   type IssueFilters,
   issueSettingsPage,
   issuesPage,
+  issuesTools,
   type NewIssueValues,
   newIssuePage,
 } from './pages/issues.js';
@@ -106,6 +115,7 @@ function filtersFrom(url: URL, cookie?: string | null): IssueFilters {
     assignee: url.searchParams.get('assignee') ?? '',
     q: (url.searchParams.get('q') ?? '').slice(0, 200),
     sort: sort === 'recent' || sort === 'newest' || sort === 'manual' ? sort : 'people',
+    path: (url.searchParams.get('page') ?? '').slice(0, 300),
   };
 }
 
@@ -115,6 +125,8 @@ const NOTICES: Record<string, string> = {
   merged: 'Merged.',
   sent: 'Sent to GitHub.',
   updated: 'Saved.',
+  ignored: 'Ignored. Repeats of it join it quietly.',
+  commented: 'Comment added.',
   attached: 'Added to the issue.',
   statuses: 'Statuses saved.',
   columns: 'Board saved.',
@@ -159,11 +171,6 @@ export async function issuesScreens(
   const db = config.db;
   const base = `${context.basePath}/issues`;
   const notice = NOTICES[url.searchParams.get('notice') ?? ''] ?? null;
-  const edit = can(context, 'content');
-  const newButton = edit
-    ? button('New issue', { href: `${base}/new`, tone: 'primary', glyph: 'plus' })
-    : null;
-
   if (rest[0] === 'settings') {
     const [statuses, people] = await Promise.all([listIssueStatuses(db), listIssuePeople(db)]);
     const repository = issueRepository(settings.issues, settings.changelog.repo);
@@ -173,7 +180,10 @@ export async function issuesScreens(
     return htmlPage(
       context,
       'issues',
-      { title: 'Issues', actions: newButton, tab: '/issues/settings' },
+      {
+        title: 'Issue settings',
+        actions: button('Issues', { href: base, glyph: 'back' }),
+      },
       issueSettingsPage(context, {
         settings,
         statuses,
@@ -197,6 +207,7 @@ export async function issuesScreens(
   ]);
 
   if (rest[0] === 'new') {
+    const toBoard = url.searchParams.get('view') === 'board';
     const conversationId = url.searchParams.get('conversation') ?? '';
     const parentId = url.searchParams.get('parent') ?? '';
     const draft = conversationId ? await issueDraftFromConversation(db, conversationId) : null;
@@ -230,19 +241,27 @@ export async function issuesScreens(
               who: conversation.contact.name ?? conversation.contact.email ?? 'a visitor',
             }
           : null,
+        view: toBoard ? 'board' : 'list',
       }),
     );
   }
 
   const filters = filtersFrom(url, cookie);
-  const issues = await listIssues(db, {
+  const listOptions = {
     ...prefixOf(settings),
-    status: filters.status,
     kind: (filters.kind || undefined) as IssueKind | undefined,
     assignee: filters.assignee || undefined,
+    path: filters.path || undefined,
     q: filters.q || undefined,
     sort: filters.sort,
-  });
+  };
+  const issues = await listIssues(db, { ...listOptions, status: filters.status });
+  // The open board also shows the Completed column, with what was closed most recently.
+  const done = statuses.find((s) => s.completion && s.closed);
+  if (filters.view === 'board' && filters.status === 'open' && done)
+    issues.push(
+      ...(await listIssues(db, { ...listOptions, status: done.id, sort: 'recent', limit: 50 })),
+    );
   // Sub-issues show under their issue in the list, so they can be opened and dragged too.
   const children: Record<string, IssueSummary[]> = {};
   if (filters.view === 'list' && !filters.q) {
@@ -261,22 +280,24 @@ export async function issuesScreens(
     );
   }
   const selectedId = url.searchParams.get('issue');
-  const selected = selectedId ? await getIssue(db, selectedId, prefixOf(settings)) : null;
+  const [selected, pages] = await Promise.all([
+    selectedId ? getIssue(db, selectedId, prefixOf(settings)) : Promise.resolve(null),
+    listIssuePages(db),
+  ]);
   return htmlPage(
     context,
     'issues',
     {
       title: 'Issues',
-      subtitle:
-        'Errors your site throws, bugs and requests from conversations, and the team’s tasks, in one tracker.',
-      actions: newButton,
-      tab: '/issues',
+      actions: issuesTools(context, { filters, statuses, people, pages }),
     },
     issuesPage(context, {
       issues,
       children,
       statuses,
       people,
+      pages,
+      arrive: url.searchParams.get('arrive'),
       filters,
       selected,
       roadmaps,
@@ -355,6 +376,9 @@ export async function issuesPost(
         const stages = form.getAll('roadmapStage').map(String);
         const github = form.getAll('githubStatus').map(String);
         const closed = new Set(form.getAll('closed').map(String));
+        // The Completed and Working columns, by their place in the list.
+        const completion = value('completion');
+        const started = value('started');
         let list = ids.map((id, i) => ({
           id,
           name: names[i] ?? '',
@@ -362,6 +386,8 @@ export async function issuesPost(
           closed: closed.has(String(i)),
           roadmapStage: stages[i] || null,
           githubStatus: github[i] || null,
+          completion: completion === String(i),
+          started: started === String(i),
         }));
         const remove = value('remove');
         if (remove) list = list.filter((_, i) => String(i) !== remove);
@@ -381,6 +407,8 @@ export async function issuesPost(
             closed: false,
             roadmapStage: null,
             githubStatus: null,
+            completion: false,
+            started: false,
           };
           if (at < 0) list.push(entry);
           else list.splice(at, 0, entry);
@@ -456,7 +484,9 @@ export async function issuesPost(
       });
       if (settings.issues.githubMode === 'auto' && sync.access)
         await sendIssueToGithub(db, id, sync).catch(() => null);
-      return redirect(`${base}?issue=${encodeURIComponent(id)}&notice=created`);
+      // A new issue is not opened: it lands in its row or column on the list or board.
+      const view = value('view') === 'board' ? 'view=board&' : '';
+      return redirect(`${base}?${view}arrive=${encodeURIComponent(id)}&notice=created`);
     } catch (error) {
       const [statuses, people, roadmaps] = await Promise.all([
         listIssueStatuses(db),
@@ -496,6 +526,7 @@ export async function issuesPost(
               ? { id: conversation.id, who: conversation.contact.name ?? 'a visitor' }
               : null,
             error: isHelpWellError(error) ? error.publicMessage : 'That did not save. Try again.',
+            view: value('view') === 'board' ? 'board' : 'list',
           },
         ),
         400,
@@ -520,13 +551,14 @@ export async function issuesPost(
 
   if (rest[0] === 'move') {
     const id = value('id');
+    const back = backTo(context, value('back') || `${base}?view=board`);
     try {
       const change = await updateIssue(db, id, { statusId: value('statusId') });
       if (change) await pushIssueChange(db, id, change, sync);
     } catch (error) {
-      return fail(`${base}?view=board`, error);
+      return fail(back, error);
     }
-    return redirect(`${base}?view=board`);
+    return redirect(back);
   }
 
   /* ----------------------------------------------------------- attach */
@@ -563,6 +595,13 @@ export async function issuesPost(
         await mergeIssues(db, ids[0]!, ids.slice(1));
         return redirect(backTo(context, `${base}?issue=${encodeURIComponent(ids[0]!)}`, 'merged'));
       }
+      if (action === 'ignore') {
+        for (const id of ids) {
+          const change = await updateIssue(db, id, { statusId: 'ignored' });
+          if (change) await pushIssueChange(db, id, change, sync);
+        }
+        return redirect(backTo(context, value('back'), 'ignored'));
+      }
       const statusId = value('statusId');
       const assignee = value('assigneeId');
       for (const id of ids) {
@@ -583,6 +622,48 @@ export async function issuesPost(
   const back = backTo(context, value('back') || `${base}?issue=${encodeURIComponent(id)}`);
   try {
     const action = value('action');
+    if (action === 'ignore') {
+      const change = await updateIssue(db, id, { statusId: 'ignored' });
+      if (change) await pushIssueChange(db, id, change, sync);
+      return redirect(backTo(context, back, 'ignored'));
+    }
+    // The round check on a board card: done goes to the Completed column, and back to open.
+    if (action === 'complete') {
+      const issue = await getIssue(db, id, prefixOf(settings));
+      if (!issue) return redirect(back);
+      const statuses = await listIssueStatuses(db);
+      const to = issue.status.closed ? reopenStatus(statuses) : fixedStatus(statuses);
+      const change = await updateIssue(db, id, { statusId: to.id });
+      if (change) await pushIssueChange(db, id, change, sync);
+      return redirect(back);
+    }
+    // Copy for coding agent: an open issue before the Working column moves into it. The script
+    // asks for JSON so it can show the move without leaving the page.
+    if (action === 'start') {
+      const change = await startIssue(db, id);
+      if (change) await pushIssueChange(db, id, change, sync);
+      if (value('json') === '1')
+        return Response.json({
+          moved: Boolean(change?.status),
+          status: change?.status
+            ? { id: change.status.id, name: change.status.name, color: change.status.color }
+            : null,
+        });
+      return redirect(back);
+    }
+    if (action === 'comment') {
+      await addIssueComment(db, id, { body: value('body'), author: value('author') || null });
+      return redirect(`${backTo(context, back, 'commented')}#is-activity`);
+    }
+    if (action === 'comment-edit' || action === 'comment-remove') {
+      const commentId = value('commentId');
+      // Only a comment on this issue.
+      if ((await issueIdOfComment(db, commentId)) === id) {
+        if (action === 'comment-edit') await editIssueComment(db, commentId, value('body'));
+        else await removeIssueComment(db, commentId);
+      }
+      return redirect(`${backTo(context, back, 'updated')}#is-activity`);
+    }
     if (action === 'github') {
       await sendIssueToGithub(db, id, sync);
       return redirect(backTo(context, back, 'sent'));

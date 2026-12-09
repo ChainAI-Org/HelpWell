@@ -31,7 +31,6 @@ import {
   formatDate,
   notice,
   relativeTime,
-  searchBox,
   select,
   settingsGroup,
   subCard,
@@ -48,6 +47,8 @@ export interface IssueFilters {
   assignee: string;
   q: string;
   sort: 'people' | 'recent' | 'newest' | 'manual';
+  /** Only issues seen on this page path. */
+  path: string;
 }
 
 const KIND_GLYPH: Record<IssueKind, string> = { bug: 'bug', feature: 'star', task: 'task' };
@@ -55,7 +56,11 @@ const KIND_GLYPH: Record<IssueKind, string> = { bug: 'bug', feature: 'star', tas
 /** The query string for these filters, with changes. */
 export function issuesHref(
   context: Pick<DashboardContext, 'basePath'>,
-  filters: Partial<IssueFilters> & { issue?: string | null; notice?: string | null },
+  filters: Partial<IssueFilters> & {
+    issue?: string | null;
+    notice?: string | null;
+    arrive?: string | null;
+  },
 ): string {
   const params = new URLSearchParams();
   if (filters.view && filters.view !== 'list') params.set('view', filters.view);
@@ -64,7 +69,9 @@ export function issuesHref(
   if (filters.assignee) params.set('assignee', filters.assignee);
   if (filters.q) params.set('q', filters.q);
   if (filters.sort && filters.sort !== 'people') params.set('sort', filters.sort);
+  if (filters.path) params.set('page', filters.path);
   if (filters.issue) params.set('issue', filters.issue);
+  if (filters.arrive) params.set('arrive', filters.arrive);
   if (filters.notice) params.set('notice', filters.notice);
   const query = params.toString();
   return `${context.basePath}/issues${query ? `?${query}` : ''}`;
@@ -110,12 +117,135 @@ export interface IssuesPageData {
   children?: Record<string, IssueSummary[]>;
   statuses: IssueStatus[];
   people: IssuePerson[];
+  /** The pages issues were seen on, busiest first, for the Page filter. */
+  pages?: { path: string; count: number }[];
   filters: IssueFilters;
   selected: IssueDetail | null;
   roadmaps: RoadmapSummary[];
   githubReady: boolean;
   noticeText: string | null;
   errorText?: string | null;
+  /** A new issue, just made: it lands in its row or column with a short glide. */
+  arrive?: string | null;
+}
+
+const SORT_LABELS: Record<IssueFilters['sort'], string> = {
+  people: 'People affected',
+  recent: 'Last seen',
+  newest: 'Newest',
+  manual: 'Your order',
+};
+
+/** The filters that differ from the default view, each with the link that drops it. */
+function activeFilters(
+  context: Pick<DashboardContext, 'basePath'>,
+  data: Pick<IssuesPageData, 'filters' | 'statuses' | 'people'>,
+): { label: string; href: string }[] {
+  const { filters } = data;
+  const out: { label: string; href: string }[] = [];
+  const without = (change: Partial<IssueFilters>) => issuesHref(context, { ...filters, ...change });
+  if (filters.status !== 'open') {
+    const named =
+      filters.status === 'closed'
+        ? 'Closed'
+        : filters.status === 'all'
+          ? 'Every status'
+          : (data.statuses.find((s) => s.id === filters.status)?.name ?? filters.status);
+    out.push({ label: `Status: ${named}`, href: without({ status: 'open' }) });
+  }
+  if (filters.kind)
+    out.push({
+      label: `Type: ${ISSUE_KIND_LABELS[filters.kind as IssueKind] ?? filters.kind}`,
+      href: without({ kind: '' }),
+    });
+  if (filters.assignee)
+    out.push({
+      label: `Assignee: ${filters.assignee === 'none' ? 'Unassigned' : (data.people.find((p) => p.id === filters.assignee)?.name ?? 'Someone')}`,
+      href: without({ assignee: '' }),
+    });
+  if (filters.path) out.push({ label: `Page: ${filters.path}`, href: without({ path: '' }) });
+  if (filters.sort !== 'people')
+    out.push({ label: `Sort: ${SORT_LABELS[filters.sort]}`, href: without({ sort: 'people' }) });
+  return out;
+}
+
+/**
+ * The tools in the page's title row: List or Board, search, one Filter menu, New issue, and the
+ * gear for Issues settings at the far right.
+ */
+export function issuesTools(
+  context: DashboardContext,
+  data: Pick<IssuesPageData, 'filters' | 'statuses' | 'people' | 'pages'>,
+): RawHtml {
+  const { filters } = data;
+  const base = `${context.basePath}/issues`;
+  const edit = can(context, 'content');
+  const active = activeFilters(context, data).length;
+  const pages = data.pages ?? [];
+  const viewSwitch = html`<div class="is-views db-segment" role="group" aria-label="View">
+  <a href="${raw(safeHref(issuesHref(context, { ...filters, view: 'list' })))}"${filters.view === 'list' ? raw(' aria-current="page"') : null}>${raw(icon('list', 15))}<span>List</span></a>
+  <a href="${raw(safeHref(issuesHref(context, { ...filters, view: 'board' })))}"${filters.view === 'board' ? raw(' aria-current="page"') : null}>${raw(icon('board', 15))}<span>Board</span></a>
+</div>`;
+  const search = html`<form class="is-search" method="get" action="${base}" role="search">
+  ${filters.view === 'board' ? html`<input type="hidden" name="view" value="board">` : null}
+  ${filters.status !== 'open' ? html`<input type="hidden" name="status" value="${filters.status}">` : null}
+  ${filters.kind ? html`<input type="hidden" name="kind" value="${filters.kind}">` : null}
+  ${filters.assignee ? html`<input type="hidden" name="assignee" value="${filters.assignee}">` : null}
+  ${filters.path ? html`<input type="hidden" name="page" value="${filters.path}">` : null}
+  ${filters.sort !== 'people' ? html`<input type="hidden" name="sort" value="${filters.sort}">` : null}
+  <label>${raw(icon('search', 14))}<span class="db-sr">Search issues</span><input class="db-input" type="search" name="q" value="${filters.q}" placeholder="Search issues"></label>
+</form>`;
+  const filterMenu = html`<details class="is-more is-filter">
+  <summary class="db-btn${active ? ' is-filter--on' : ''}">${raw(icon('filter', 15))}<span>Filter</span>${active ? html`<span class="is-filter__n">${String(active)}</span>` : null}</summary>
+  <form class="is-pop is-menu is-filtermenu" method="get" action="${base}" data-autosubmit>
+    ${filters.view === 'board' ? html`<input type="hidden" name="view" value="board">` : null}
+    ${filters.q ? html`<input type="hidden" name="q" value="${filters.q}">` : null}
+    <label><span>Status</span>${select('status', filters.status, [
+      { value: 'open', label: 'Open' },
+      { value: 'closed', label: 'Closed' },
+      { value: 'all', label: 'Every status' },
+      ...data.statuses.map((s) => ({ value: s.id, label: s.name })),
+    ])}</label>
+    <label><span>Type</span>${select('kind', filters.kind, [
+      { value: '', label: 'Every type' },
+      { value: 'bug', label: 'Bugs' },
+      { value: 'feature', label: 'Feature requests' },
+      { value: 'task', label: 'Tasks' },
+    ])}</label>
+    <label><span>Assignee</span>${select('assignee', filters.assignee, [
+      { value: '', label: 'Anyone' },
+      { value: 'none', label: 'Unassigned' },
+      ...data.people.map((p) => ({ value: p.id, label: p.name })),
+    ])}</label>
+    ${
+      pages.length || filters.path
+        ? html`<label><span>Page</span>${select('page', filters.path, [
+            { value: '', label: 'Every page' },
+            ...(filters.path && !pages.some((p) => p.path === filters.path)
+              ? [{ value: filters.path, label: filters.path }]
+              : []),
+            ...pages.map((p) => ({ value: p.path, label: `${p.path} (${p.count})` })),
+          ])}</label>`
+        : null
+    }
+    <label><span>Sort</span>${select(
+      'sort',
+      filters.sort,
+      (Object.keys(SORT_LABELS) as IssueFilters['sort'][]).map((value) => ({
+        value,
+        label: SORT_LABELS[value],
+      })),
+    )}</label>
+    <button class="db-btn" type="submit">Apply</button>
+  </form>
+</details>`;
+  return html`<div class="is-tools">
+  ${viewSwitch}
+  ${search}
+  ${filterMenu}
+  ${edit ? button('New issue', { href: `${base}/new${filters.view === 'board' ? '?view=board' : ''}`, tone: 'primary', glyph: 'plus' }) : null}
+  ${can(context, 'configure') ? html`<a class="is-gear" href="${base}/settings" aria-label="Issue settings" title="Issue settings">${raw(icon('settings', 17))}</a>` : null}
+</div>`;
 }
 
 export function issuesPage(context: DashboardContext, data: IssuesPageData): RawHtml {
@@ -123,56 +253,24 @@ export function issuesPage(context: DashboardContext, data: IssuesPageData): Raw
   const edit = can(context, 'content');
   const base = `${context.basePath}/issues`;
   const counted = data.issues.length;
+  const chips = activeFilters(context, data);
+  const filtered = Boolean(filters.q) || chips.length > 0;
 
-  const filterForm = html`<form class="is-filters" method="get" action="${base}" data-autosubmit>
-  ${filters.view === 'board' ? html`<input type="hidden" name="view" value="board">` : null}
-  ${filters.q ? html`<input type="hidden" name="q" value="${filters.q}">` : null}
-  <label><span class="db-sr">Status</span>${select('status', filters.status, [
-    { value: 'open', label: 'Open' },
-    { value: 'closed', label: 'Closed' },
-    { value: 'all', label: 'All statuses' },
-    ...data.statuses.map((s) => ({ value: s.id, label: s.name })),
-  ])}</label>
-  <label><span class="db-sr">Type</span>${select('kind', filters.kind, [
-    { value: '', label: 'All types' },
-    { value: 'bug', label: 'Bugs' },
-    { value: 'feature', label: 'Feature requests' },
-    { value: 'task', label: 'Tasks' },
-  ])}</label>
-  <label><span class="db-sr">Assignee</span>${select('assignee', filters.assignee, [
-    { value: '', label: 'Anyone' },
-    { value: 'none', label: 'Unassigned' },
-    ...data.people.map((p) => ({ value: p.id, label: p.name })),
-  ])}</label>
-  <label><span class="db-sr">Sort</span>${select('sort', filters.sort, [
-    { value: 'people', label: 'By people affected' },
-    { value: 'recent', label: 'Last seen' },
-    { value: 'newest', label: 'Newest' },
-    { value: 'manual', label: 'Your order' },
-  ])}</label>
-  <button class="db-btn" type="submit">Apply</button>
-</form>`;
-
-  const viewSwitch = html`<div class="is-views db-segment" role="group" aria-label="View">
-  <a href="${raw(safeHref(issuesHref(context, { ...filters, view: 'list' })))}"${filters.view === 'list' ? raw(' aria-current="page"') : null}>${raw(icon('list', 15))}<span>List</span></a>
-  <a href="${raw(safeHref(issuesHref(context, { ...filters, view: 'board' })))}"${filters.view === 'board' ? raw(' aria-current="page"') : null}>${raw(icon('board', 15))}<span>Board</span></a>
-</div>`;
-
-  const toolbar = html`<div class="is-toolbar">
-  ${searchBox(base, filters.q, 'Search issues, pages or messages')}
-  ${filterForm}
-  <span class="is-toolbar__gap"></span>
-  ${viewSwitch}
-</div>`;
+  const chipRow = chips.length
+    ? html`<div class="is-chips" aria-label="Filters">${join(
+        chips.map(
+          (chip) =>
+            html`<a class="is-chip" href="${raw(safeHref(chip.href))}" aria-label="Remove ${chip.label}"><span>${chip.label}</span>${raw(icon('close', 12))}</a>`,
+        ),
+      )}${chips.length > 1 ? html`<a class="is-chip is-chip--clear" href="${raw(safeHref(issuesHref(context, { view: filters.view, q: filters.q })))}">Clear</a>` : null}</div>`
+    : null;
 
   const body =
     counted === 0
       ? empty(
           'bug',
-          filters.q || filters.kind || filters.assignee || filters.status !== 'open'
-            ? 'No issues match'
-            : 'No open issues',
-          filters.q || filters.kind || filters.assignee || filters.status !== 'open'
+          filtered ? 'No issues match' : 'No open issues',
+          filtered
             ? 'Try another filter.'
             : 'Errors the widget catches on your site land here, grouped, with how many people they reached. Add a bug, feature request or task with New issue, or from a conversation.',
           edit
@@ -193,10 +291,10 @@ export function issuesPage(context: DashboardContext, data: IssuesPageData): Raw
       })
     : null;
 
-  return html`<div class="is-page${panel ? ' is-page--panel' : ''}">
+  return html`<div class="is-page${panel ? ' is-page--panel' : ''}${filters.view === 'board' ? ' is-page--board' : ''}"${data.arrive ? raw(` data-arrive="${data.arrive}"`) : null}>
   <div class="is-main">
     ${data.errorText ? notice('bad', data.errorText) : data.noticeText ? notice('good', data.noticeText) : null}
-    ${toolbar}
+    ${chipRow}
     ${body}
   </div>
   ${panel}
@@ -272,15 +370,39 @@ function list(context: DashboardContext, data: IssuesPageData): RawHtml {
   }
 }
 
-function columnHead(status: IssueStatus, count: number, shown: IssueStatus[]): RawHtml {
+/** The badge a column's role shows: Completed (checked-off issues land there) or Working. */
+function roleBadge(status: IssueStatus): RawHtml | null {
+  if (status.completion) return html`<span class="is-role is-role--done">Completed</span>`;
+  if (status.started) return html`<span class="is-role is-role--working">Working</span>`;
+  return null;
+}
+
+function columnHead(
+  status: IssueStatus,
+  count: number,
+  shown: IssueStatus[],
+  all: IssueStatus[],
+): RawHtml {
   const at = shown.findIndex((s) => s.id === status.id);
   const item = (act: string, glyph: RawHtml, label: string, off = false) =>
     off
       ? null
       : html`<button type="button" class="is-menu__item is-colmenu__item" role="menuitem" data-col-act="${act}">${glyph}<span class="is-menu__text"><strong>${label}</strong></span></button>`;
+  // A role shows in a column's menu only while no column holds it; the holder can let it go.
+  const completed = status.completion
+    ? item('completion', raw(icon('check', 16)), 'Unmark as Completed')
+    : all.some((s) => s.completion)
+      ? null
+      : item('completion', raw(icon('check', 16)), 'Mark as Completed');
+  const working = status.started
+    ? item('started', raw(icon('code', 16)), 'Unmark as Working')
+    : all.some((s) => s.started) || status.completion
+      ? null
+      : item('started', raw(icon('code', 16)), 'Mark as Working');
   return html`<header class="is-col__head is-col__head--edit" draggable="true" data-col-drag="${status.id}">
     <button type="button" class="is-col__dot" data-col-open aria-label="Color of ${status.name}"><i class="is-dot is-dot--${status.color}"></i></button>
     <strong class="is-col__name" data-col-name tabindex="0" role="button" aria-label="Rename ${status.name}">${status.name}</strong>
+    ${roleBadge(status)}
     <span class="is-col__count">${String(count)}</span>
     <details class="is-more is-colmenu">
       <summary class="is-col__more" aria-label="Options for ${status.name}">${raw(icon('more', 15))}</summary>
@@ -290,7 +412,8 @@ function columnHead(status: IssueStatus, count: number, shown: IssueStatus[]): R
         ${item('rename', raw(icon('article', 16)), 'Rename')}
         ${item('left', raw(icon('back', 16)), 'Move left', at <= 0)}
         ${item('right', html`<span class="is-flip">${raw(icon('back', 16))}</span>`, 'Move right', at < 0 || at === shown.length - 1)}
-        ${item('closed', raw(icon('check', 16)), status.closed ? 'Count as open' : 'Count as closed')}
+        ${completed}
+        ${working}
         ${item('delete', raw(icon('trash', 16)), 'Delete column')}
       </div>
     </details>
@@ -302,23 +425,29 @@ function board(context: DashboardContext, data: IssuesPageData): RawHtml {
   const columns = can(context, 'configure');
   const shown =
     data.filters.status === 'open'
-      ? data.statuses.filter((s) => !s.closed)
+      ? data.statuses.filter((s) => !s.closed || s.completion)
       : data.filters.status === 'closed'
         ? data.statuses.filter((s) => s.closed)
         : data.filters.status === 'all'
           ? data.statuses
           : data.statuses.filter((s) => s.id === data.filters.status);
   const back = issuesHref(context, data.filters);
+  const done = data.statuses.find((s) => s.completion && s.closed) ?? null;
   return html`<div class="is-board" style="--is-cols:${String(Math.max(shown.length, 1))}"${
     columns
-      ? html` data-columns="${JSON.stringify(data.statuses.map(({ id, name, color, closed, roadmapStage, githubStatus }) => ({ id, name, color, closed, roadmapStage, githubStatus })))}" data-counts="${JSON.stringify(Object.fromEntries(data.statuses.map((st) => [st.id, data.issues.filter((i) => i.statusId === st.id).length])))}"`
+      ? html` data-columns="${JSON.stringify(data.statuses.map(({ id, name, color, closed, roadmapStage, githubStatus, completion, started }) => ({ id, name, color, closed, roadmapStage, githubStatus, completion, started })))}" data-counts="${JSON.stringify(Object.fromEntries(data.statuses.map((st) => [st.id, data.issues.filter((i) => i.statusId === st.id).length])))}"`
       : null
   }>
   ${join(
     shown.map((status) => {
-      const cards = data.issues.filter((i) => i.statusId === status.id);
+      // A closed column shows what was closed last at the top.
+      const cards = data.issues
+        .filter((i) => i.statusId === status.id)
+        .sort((a, b) =>
+          status.closed ? (b.closedAt?.getTime() ?? 0) - (a.closedAt?.getTime() ?? 0) : 0,
+        );
       return html`<section class="is-col" data-color="${status.color}" data-status="${status.id}"${edit ? raw(' data-drop') : null} aria-label="${status.name}">
-    ${columns ? columnHead(status, cards.length, shown) : html`<header class="is-col__head">${statusChip(status)}<span class="is-col__count">${String(cards.length)}</span></header>`}
+    ${columns ? columnHead(status, cards.length, shown, data.statuses) : html`<header class="is-col__head">${statusChip(status)}${roleBadge(status)}<span class="is-col__count">${String(cards.length)}</span></header>`}
     <div class="is-col__cards">
     ${
       cards.length
@@ -326,11 +455,18 @@ function board(context: DashboardContext, data: IssuesPageData): RawHtml {
             cards.map(
               (
                 issue,
-              ) => html`<a class="is-card" href="${raw(safeHref(issuesHref(context, { ...data.filters, issue: issue.id })))}" data-issue="${issue.id}"${edit ? raw(' draggable="true"') : null}>
+              ) => html`<div class="is-cardwrap${issue.status.closed ? ' is-cardwrap--done' : ''}" data-card="${issue.id}">
+      <a class="is-card" href="${raw(safeHref(issuesHref(context, { ...data.filters, issue: issue.id })))}" data-issue="${issue.id}"${edit ? raw(' draggable="true"') : null}>
       <span class="is-card__top">${kindIcon(issue.kind)}<span class="is-key">${issue.key}</span>${issue.subIssueCount ? html`<span class="is-subcount">${raw(icon('layers', 12))}${String(issue.subIssueCount)}</span>` : null}</span>
       <span class="is-card__title">${issue.title}</span>
       <span class="is-card__foot">${who(issue.assignee)}${issue.dueOn ? html`<span class="is-small">Due ${formatDate(`${issue.dueOn}T12:00:00Z`, { locale: context.locale, timeZone: 'UTC' })}</span>` : null}${issue.people ? html`<span class="is-small">${plural(issue.people, 'person', 'people')}</span>` : null}</span>
-    </a>`,
+      </a>
+      ${
+        edit && done
+          ? html`<form method="post" action="${context.basePath}/issues/${encodeURIComponent(issue.id)}" class="is-done-form"><input type="hidden" name="action" value="complete"><input type="hidden" name="back" value="${back}"><button type="submit" class="is-done" aria-pressed="${issue.status.closed ? 'true' : 'false'}" aria-label="${issue.status.closed ? `Reopen ${issue.key}` : `Complete ${issue.key}`}" title="${issue.status.closed ? 'Reopen' : `Complete: move to ${done.name}`}">${raw(icon('check', 12))}</button></form>`
+          : null
+      }
+    </div>`,
             ),
           )
         : html`<p class="is-col__empty">Nothing here.</p>`
@@ -342,7 +478,7 @@ function board(context: DashboardContext, data: IssuesPageData): RawHtml {
   ${columns && data.statuses.length < 20 ? html`<button type="button" class="is-col-add" data-col-add>${raw(icon('plus', 14))}<span>Add column</span></button>` : null}
 </div>
 ${columns ? html`<form id="is-cols" method="post" action="${context.basePath}/issues/settings/statuses" hidden><input type="hidden" name="back" value="${back}"></form>` : null}
-<form id="is-move" method="post" action="${context.basePath}/issues/move" hidden><input type="hidden" name="id"><input type="hidden" name="statusId"></form>`;
+<form id="is-move" method="post" action="${context.basePath}/issues/move" hidden><input type="hidden" name="id"><input type="hidden" name="statusId"><input type="hidden" name="back" value="${back}"></form>`;
 }
 
 function bulkBar(context: DashboardContext, data: IssuesPageData): RawHtml {
@@ -376,6 +512,7 @@ function bulkBar(context: DashboardContext, data: IssuesPageData): RawHtml {
   ])}</label>
   ${button('Apply', { name: 'action', value: 'apply' })}
   ${button('Merge into the first', { name: 'action', value: 'merge' })}
+  ${button('Ignore issues', { name: 'action', value: 'ignore', glyph: 'close' })}
   <input type="hidden" name="back" value="${issuesHref(context, data.filters)}">
 </form>`;
 }
@@ -411,6 +548,7 @@ export function descriptionHtml(
  */
 export function codingInstruction(
   issue: Pick<IssueDetail, 'id' | 'key' | 'title' | 'subIssues' | 'github'>,
+  statuses: IssueStatus[] = [],
 ): string {
   const subs = issue.subIssues.length
     ? ` It has ${plural(issue.subIssues.length, 'sub-issue')}: read each with read_issue, fix them one by one, and move each one's status with update_issue as you go.`
@@ -418,7 +556,14 @@ export function codingInstruction(
   const github = issue.github
     ? ` Write "Fixes ${issue.github.repository}#${issue.github.number}" in the pull request so the issue closes when it merges.`
     : ` Say in the pull request that it fixes ${issue.key}.`;
-  return `Use HelpWell's MCP server (npx -y @helpwell/mcp) to read issue ${issue.key}, "${issue.title}", with read_issue: its description, the error and stack, and where it happened.${subs} Find the cause in this repository, fix it and open a pull request.${github} Then move ${issue.key} to "Waiting on release" with update_issue.`;
+  // Once the pull request is open, the issue moves on to the first open column after Working
+  // (Testing on a new board).
+  const working = statuses.find((s) => s.started && !s.closed);
+  const next = working
+    ? statuses.find((s) => !s.closed && s.position > working.position)
+    : statuses.find((s) => s.id === 'waiting_release' && !s.closed);
+  const after = next ? ` Then move ${issue.key} to "${next.name}" with update_issue.` : '';
+  return `Use HelpWell's MCP server (npx -y @helpwell/mcp) to read issue ${issue.key}, "${issue.title}", with read_issue: its description, the error and stack, where it happened and the team's comments.${subs} Find the cause in this repository, fix it and open a pull request.${github}${after} Leave a comment on ${issue.key} with comment_issue saying what you changed.`;
 }
 
 export function issuePanel(
@@ -437,7 +582,7 @@ export function issuePanel(
   const controls = edit
     ? html`<div class="is-controls">
   <form method="post" action="${action}" data-autosubmit class="is-control">${hidden}<input type="hidden" name="action" value="update">
-    <label><span>Status</span>${select(
+    <label data-issue-status><span>Status</span>${select(
       'statusId',
       issue.statusId,
       options.statuses.map((s) => ({ value: s.id, label: s.name })),
@@ -465,11 +610,19 @@ export function issuePanel(
     </form>`;
   const newSub = `${context.basePath}/issues/new?parent=${encodeURIComponent(issue.id)}`;
 
-  const agent = codingInstruction(issue);
+  const agent = codingInstruction(issue, options.statuses);
   const moreItem = (glyph: string, label: string, hint: string, control: RawHtml) =>
     html`<div class="is-menu__item">${raw(icon(glyph, 16))}<span class="is-menu__text"><strong>${label}</strong><small>${hint}</small></span>${control}</div>`;
-  const ignored = options.statuses.find((s) => s.id === 'ignored' && s.closed);
   const firstOpen = options.statuses.find((s) => !s.closed);
+  // Ignore closes it without a fix; the Ignored column is added the first time it is needed.
+  const ignoreForm = (asButton: boolean) =>
+    html`<form method="post" action="${action}" class="${asButton ? 'is-ignore' : 'is-menu__row'}">${hidden}<input type="hidden" name="action" value="ignore">${
+      asButton
+        ? html`<button type="submit" class="db-btn">${raw(icon('close', 15))}<span>Ignore issue</span></button>`
+        : html`<button type="submit" class="is-menu__item" role="menuitem">${raw(icon('close', 16))}<span class="is-menu__text"><strong>Ignore issue</strong><small>Closes it without a fix. Repeats join it quietly.</small></span></button>`
+    }</form>`;
+  // A captured error shows Ignore issue in the panel; anything else keeps it under More.
+  const ignoreOut = edit && !issue.status.closed && issue.origin === 'captured';
   const more = edit
     ? html`<details class="is-more">
   <summary class="db-btn is-more__btn" aria-label="More actions">${raw(icon('more', 16))}</summary>
@@ -508,16 +661,16 @@ export function issuePanel(
         ? firstOpen
           ? html`<form method="post" action="${action}" class="is-menu__row">${hidden}<input type="hidden" name="action" value="update"><input type="hidden" name="statusId" value="${firstOpen.id}"><button type="submit" class="is-menu__item" role="menuitem">${raw(icon('refresh', 16))}<span class="is-menu__text"><strong>Reopen</strong><small>Back to ${firstOpen.name}.</small></span></button></form>`
           : null
-        : ignored
-          ? html`<form method="post" action="${action}" class="is-menu__row">${hidden}<input type="hidden" name="action" value="update"><input type="hidden" name="statusId" value="${ignored.id}"><button type="submit" class="is-menu__item" role="menuitem">${raw(icon('close', 16))}<span class="is-menu__text"><strong>Ignore</strong><small>Closes it without a fix.</small></span></button></form>`
-          : null
+        : ignoreOut
+          ? null
+          : ignoreForm(false)
     }
   </div>
 </details>`
     : null;
 
   const actions = html`<div class="is-actions">
-  <button type="button" class="db-btn db-btn--primary" data-copy="is-agent-${issue.id}" data-agent-instruction data-copied-label="Copied">${raw(icon('code', 15))}<span>Copy for coding agent</span></button>
+  <button type="button" class="db-btn db-btn--primary" data-copy="is-agent-${issue.id}" data-agent-instruction data-copied-label="Copied"${edit ? raw(` data-issue-start="${action}"`) : null}>${raw(icon('code', 15))}<span>Copy for coding agent</span></button>
   <pre id="is-agent-${issue.id}" hidden>${agent}</pre>
   ${
     edit && !issue.parent
@@ -531,6 +684,7 @@ export function issuePanel(
       : null
   }
   ${issue.github ? html`<a class="db-btn" href="${raw(safeHref(issue.github.url))}" target="_blank" rel="noopener">${raw(icon('github', 15))}<span>#${String(issue.github.number)}</span></a>` : null}
+  ${ignoreOut ? ignoreForm(true) : null}
   ${more}
 </div>`;
 
@@ -640,7 +794,15 @@ export function issuePanel(
           : `Added by the team ${relativeTime(issue.createdAt, dates)}.`
   }${issue.regressedAt ? ` It came back after a fix ${relativeTime(issue.regressedAt, dates)}.` : ''}</p>`;
 
+  const activity = activitySection(context, issue, {
+    edit,
+    action,
+    hidden,
+    people: options.people,
+  });
+
   return html`<aside class="is-panel" aria-label="${issue.key}">
+  <div class="is-grip" data-issue-grip role="separator" aria-orientation="vertical" aria-label="Resize the panel" tabindex="0"></div>
   <div class="is-panel__top">
     ${
       issue.parent
@@ -671,7 +833,105 @@ export function issuePanel(
   ${subs}
   ${error}
   ${conversations}
+  ${activity}
 </aside>`;
+}
+
+/** Who did something, for History: a person's name, the coding agent, GitHub, or the team. */
+function actorName(actor: string | null): string {
+  if (!actor) return 'The team';
+  if (actor === 'agent') return 'Coding agent';
+  if (actor === 'github') return 'GitHub';
+  if (actor === 'helpwell') return 'HelpWell';
+  return actor;
+}
+
+/** A comment's Markdown, with `#ACME-12` linking that issue, as in descriptions. */
+function commentHtml(
+  context: Pick<DashboardContext, 'basePath'>,
+  body: string,
+  refs: IssueDetail['refs'],
+): string {
+  return descriptionHtml(context, { description: body, refs });
+}
+
+/**
+ * The comment box and History: what the team wrote and what happened to the issue, newest
+ * first, in one timeline. A comment can be edited or removed from its own menu.
+ */
+function activitySection(
+  context: DashboardContext,
+  issue: IssueDetail,
+  options: { edit: boolean; action: string; hidden: RawHtml; people: IssuePerson[] },
+): RawHtml {
+  const dates = { locale: context.locale, timeZone: context.timeZone };
+  type Entry =
+    | { at: Date; comment: IssueDetail['comments'][number] }
+    | { at: Date; change: IssueDetail['history'][number] };
+  const entries: Entry[] = [
+    ...issue.comments.map((comment) => ({ at: comment.createdAt, comment })),
+    ...issue.history.map((change) => ({ at: change.at, change })),
+  ].sort((a, b) => b.at.getTime() - a.at.getTime());
+  const box = options.edit
+    ? html`<form method="post" action="${options.action}" class="is-comment-box">${options.hidden}<input type="hidden" name="action" value="comment">
+    <textarea class="db-textarea" name="body" rows="3" required maxlength="10000" data-issue-mentions data-except="${issue.id}" placeholder="Write a comment. Type # to link an issue."></textarea>
+    <div class="is-comment-box__foot">
+      ${
+        options.people.length
+          ? html`<label class="is-comment-as"><span>As</span>${select('author', '', [
+              { value: '', label: 'The team' },
+              ...options.people.map((p) => ({ value: p.name, label: p.name })),
+            ])}</label>`
+          : html`<span></span>`
+      }
+      ${button('Comment', { tone: 'primary' })}
+    </div>
+  </form>`
+    : null;
+  const item = (entry: Entry): RawHtml => {
+    if ('comment' in entry) {
+      const c = entry.comment;
+      const name = c.author ?? 'The team';
+      return html`<li class="is-hist is-hist--comment" id="comment-${c.id}">
+      <span class="is-hist__avatar" aria-hidden="true">${initialsOf(name)}</span>
+      <div class="is-hist__body">
+        <div class="is-hist__head"><strong>${name}</strong><span class="is-small">${relativeTime(c.createdAt, dates)}${c.editedAt ? ' · edited' : ''}</span>${
+          options.edit
+            ? html`<details class="is-more is-hist__menu"><summary class="is-x" aria-label="Comment options">${raw(icon('more', 14))}</summary>
+          <div class="is-pop is-menu" role="menu">
+            <div class="is-menu__item">${raw(icon('article', 16))}<span class="is-menu__text"><strong>Edit</strong></span><form method="post" action="${options.action}" class="is-edit__form">${options.hidden}<input type="hidden" name="action" value="comment-edit"><input type="hidden" name="commentId" value="${c.id}"><textarea class="db-textarea" name="body" rows="3" required maxlength="10000" data-issue-mentions>${c.body}</textarea>${button('Save', { tone: 'primary' })}</form></div>
+            <form method="post" action="${options.action}" class="is-menu__row">${options.hidden}<input type="hidden" name="action" value="comment-remove"><input type="hidden" name="commentId" value="${c.id}"><button type="submit" class="is-menu__item" role="menuitem">${raw(icon('trash', 16))}<span class="is-menu__text"><strong>Remove</strong></span></button></form>
+          </div></details>`
+            : null
+        }</div>
+        <div class="is-hist__text hw-md is-desc">${raw(commentHtml(context, c.body, issue.refs))}</div>
+      </div>
+    </li>`;
+    }
+    const h = entry.change;
+    return html`<li class="is-hist is-hist--change"><span class="is-hist__dot" aria-hidden="true"></span><div class="is-hist__body"><span><strong>${actorName(h.actor)}</strong> ${h.text}</span><span class="is-small">${relativeTime(h.at, dates)}</span></div></li>`;
+  };
+  return html`<section class="is-section is-activity" id="is-activity">
+  <div class="is-section__head"><h3>Comments</h3>${issue.comments.length ? html`<span class="is-small">${String(issue.comments.length)}</span>` : null}</div>
+  ${box}
+  <div class="is-section__head is-section__head--hist"><h3>History</h3></div>
+  ${
+    entries.length
+      ? html`<ol class="is-history">${join(entries.map(item))}</ol>`
+      : html`<p class="db-muted">Nothing yet.</p>`
+  }
+</section>`;
+}
+
+function initialsOf(name: string): string {
+  return (
+    name
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0] ?? '')
+      .join('')
+      .toUpperCase() || '?'
+  );
 }
 
 /* ---------------------------------------------------------------- New issue */
@@ -699,6 +959,8 @@ export function newIssuePage(
     parent: { id: string; key: string; title: string } | null;
     conversation: { id: string; who: string } | null;
     error?: string | null;
+    /** Where the new issue lands afterwards: the list or the board. */
+    view?: 'list' | 'board';
   },
 ): RawHtml {
   const internal = options.roadmaps.filter((r) => r.visibility === 'internal');
@@ -709,6 +971,7 @@ export function newIssuePage(
   ];
   return html`<form class="is-new db-card" method="post" action="${context.basePath}/issues/new">
   ${options.error ? notice('bad', options.error) : null}
+  ${options.view === 'board' ? html`<input type="hidden" name="view" value="board">` : null}
   ${options.conversation ? html`<input type="hidden" name="conversationId" value="${options.conversation.id}"><p class="is-new__from">${raw(icon('conversations', 15))}<span>From the conversation with ${options.conversation.who}</span></p>` : null}
   ${options.parent ? html`<input type="hidden" name="parentId" value="${options.parent.id}"><p class="is-new__from">${raw(icon('layers', 15))}<span>A sub-issue of ${options.parent.key} · ${options.parent.title}</span></p>` : null}
   <fieldset class="is-kinds">
@@ -752,7 +1015,7 @@ export function newIssuePage(
       : null
   }
   <div class="is-new__foot">
-    ${button('Cancel', { href: `${context.basePath}/issues` })}
+    ${button('Cancel', { href: `${context.basePath}/issues${options.view === 'board' ? '?view=board' : ''}` })}
     ${button('Create issue', { tone: 'primary', glyph: 'plus' })}
   </div>
 </form>
@@ -775,7 +1038,21 @@ export interface IssueSettingsData {
   error: string | null;
 }
 
-const COLORS = ['red', 'purple', 'blue', 'orange', 'green', 'gray', 'pink', 'teal'];
+/** Twelve column colors, shown in two rows of six. */
+const COLORS = [
+  'red',
+  'orange',
+  'yellow',
+  'green',
+  'teal',
+  'cyan',
+  'blue',
+  'indigo',
+  'purple',
+  'pink',
+  'gray',
+  'slate',
+];
 const STAGES = [
   { value: '', label: 'No roadmap stage' },
   { value: 'under_review', label: 'Under review' },
@@ -854,7 +1131,7 @@ export function issueSettingsPage(context: DashboardContext, data: IssueSettings
   const statuses = settingsGroup(
     'statuses',
     'Statuses',
-    'Each status is open or closed, can move a card on an internal roadmap to a stage, and matches a status on your GitHub project.',
+    'Each status is a column on the board: open or closed, it can move a card on an internal roadmap to a stage, and matches a status on your GitHub project.',
     card(
       null,
       null,
@@ -862,6 +1139,24 @@ export function issueSettingsPage(context: DashboardContext, data: IssueSettings
   <ol class="is-strows">${join(statusRows)}</ol>
   <div class="is-strow is-strow--new">
     <label class="is-strow__name"><span class="db-sr">New status</span><input class="db-input" name="newName" placeholder="Add a status" maxlength="40"></label>
+  </div>
+  <div class="is-roles">
+    ${field(
+      'Completed column',
+      select('completion', String(data.statuses.findIndex((s) => s.completion)), [
+        { value: '-1', label: 'None' },
+        ...data.statuses.map((s, i) => ({ value: String(i), label: s.name })),
+      ]),
+      'Checking off a card and a fix put the issue here. It always counts as closed.',
+    )}
+    ${field(
+      'Working column',
+      select('started', String(data.statuses.findIndex((s) => s.started)), [
+        { value: '-1', label: 'None' },
+        ...data.statuses.map((s, i) => ({ value: String(i), label: s.name })),
+      ]),
+      'Copy for coding agent moves an open issue here, so the board shows someone is on it.',
+    )}
   </div>
   <div class="is-new__foot">${button('Save statuses', { tone: 'primary' })}</div>
 </form>`,

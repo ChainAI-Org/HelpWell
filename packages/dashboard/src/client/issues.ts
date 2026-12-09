@@ -16,6 +16,11 @@
  *   their new places after the page comes back;
  * - an issue's sub-issues open out under it in the list;
  * - "Add an existing issue" finds issues by name or ID as you type;
+ * - Copy for coding agent also moves an open issue into the Working column,
+ *   and the Status field shows the move;
+ * - the panel's left edge drags to resize it, kept per browser;
+ * - a new issue glides into its row or column;
+ * - the comment box remembers who you comment as;
  * - Escape closes the panel and any open menu.
  * Everything here has a plain form underneath it for a page without script.
  */
@@ -160,7 +165,7 @@ export const ISSUES_JS = `
   }
   document.addEventListener('change', function (event) {
     var select = event.target;
-    if (select && select.name === 'sort' && select.closest && select.closest('.is-filters')) keepSort(select.value);
+    if (select && select.name === 'sort' && select.closest && select.closest('.is-filtermenu')) keepSort(select.value);
   }, true);
 
   // Sub-issues open out under their issue.
@@ -322,6 +327,125 @@ export const ISSUES_JS = `
     });
   }
 
+  var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Copy for coding agent: the issue moves into the Working column when it sits before it.
+  document.addEventListener('click', function (event) {
+    var button = event.target.closest && event.target.closest('[data-issue-start]');
+    if (!button || !window.fetch) return;
+    var body = new URLSearchParams();
+    body.append('action', 'start');
+    body.append('json', '1');
+    fetch(button.getAttribute('data-issue-start'), { method: 'POST', credentials: 'same-origin', body: body })
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .then(function (data) {
+        if (!data || !data.moved || !data.status) return;
+        var field = document.querySelector('.is-panel [data-issue-status]');
+        var select = field && field.querySelector('select');
+        if (select) select.value = data.status.id;
+        var chip = document.querySelector('.is-panel__top .is-status');
+        if (chip) { chip.textContent = data.status.name; chip.className = 'is-status is-status--' + data.status.color; }
+        if (field) {
+          field.classList.remove('is-moved');
+          void field.offsetWidth;
+          field.classList.add('is-moved');
+        }
+      })
+      .catch(function () {});
+  });
+
+  // The panel's left edge resizes it: 360px up to 60% of the window, kept per browser. Where the
+  // list would be left narrower than 520px, the panel covers it instead.
+  var page = document.querySelector('.is-page--panel');
+  var grip = document.querySelector('[data-issue-grip]');
+  if (page && grip) {
+    var KEY = 'hw-issue-panel-w';
+    var widthNow = 440;
+    var limit = function (w) { return Math.round(Math.max(360, Math.min(w, window.innerWidth * 0.6))); };
+    var apply = function (w) {
+      widthNow = limit(w);
+      page.style.setProperty('--is-panel-w', widthNow + 'px');
+      page.classList.toggle('is-page--cover', page.getBoundingClientRect().width - widthNow - 18 < 520);
+      grip.setAttribute('aria-valuenow', String(widthNow));
+    };
+    try { var kept = Number(localStorage.getItem(KEY)); if (kept) apply(kept); else apply(440); } catch (e) { apply(440); }
+    var keep = function () { try { localStorage.setItem(KEY, String(widthNow)); } catch (e) {} };
+    var startX = 0, startW = 0, frame = 0, wanted = 0;
+    var onMove = function (event) {
+      wanted = startW + (startX - event.clientX);
+      if (frame) return;
+      frame = requestAnimationFrame(function () { frame = 0; apply(wanted); });
+    };
+    var onUp = function () {
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+      document.documentElement.classList.remove('is-resizing');
+      keep();
+    };
+    grip.addEventListener('pointerdown', function (event) {
+      if (window.innerWidth <= 760) return;
+      event.preventDefault();
+      startX = event.clientX;
+      startW = widthNow;
+      document.documentElement.classList.add('is-resizing');
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onUp);
+    });
+    // Arrow keys step it, easing to the new width.
+    grip.addEventListener('keydown', function (event) {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      page.classList.add('is-page--easing');
+      apply(widthNow + (event.key === 'ArrowLeft' ? 32 : -32));
+      keep();
+      setTimeout(function () { page.classList.remove('is-page--easing'); }, 220);
+    });
+    window.addEventListener('resize', function () { apply(widthNow); });
+  }
+
+  // A new issue lands in its row or column with a short glide, and comes into view.
+  var arriving = document.querySelector('[data-arrive]');
+  if (arriving) {
+    var id = arriving.getAttribute('data-arrive');
+    var landed = document.querySelector('[data-card="' + id + '"], tr[data-issue-row="' + id + '"]');
+    if (landed) {
+      if (landed.scrollIntoView) landed.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (!calm && landed.animate) {
+        landed.animate([
+          { opacity: 0, transform: 'translateY(-18px) scale(.97)' },
+          { opacity: 1, transform: 'none' }
+        ], { duration: 420, easing: 'cubic-bezier(.22,.61,.36,1)' });
+      }
+      landed.classList.add('is-arrived');
+    }
+    // The address forgets it, so a reload does not play it again.
+    try {
+      var clean = new URL(window.location.href);
+      clean.searchParams.delete('arrive');
+      clean.searchParams.delete('notice');
+      history.replaceState(null, '', clean.pathname + clean.search + clean.hash);
+    } catch (e) {}
+  }
+
+  // A checked-off card fades as it goes.
+  document.addEventListener('submit', function (event) {
+    var form = event.target;
+    if (!form.classList || !form.classList.contains('is-done-form')) return;
+    var wrap = form.closest('.is-cardwrap');
+    if (wrap) wrap.classList.add('is-cardwrap--leaving');
+  });
+
+  // Who you comment as is remembered.
+  document.querySelectorAll('.is-comment-box select[name="author"]').forEach(function (select) {
+    try {
+      var who = localStorage.getItem('hw-issue-author');
+      if (who && Array.prototype.some.call(select.options, function (o) { return o.value === who; })) select.value = who;
+    } catch (e) {}
+    select.addEventListener('change', function () {
+      try { localStorage.setItem('hw-issue-author', select.value); } catch (e) {}
+    });
+  });
+
   // # to link an issue.
   if (!api || !window.fetch) return;
   var menu = null;
@@ -443,6 +567,8 @@ export const ISSUES_JS = `
         add('id', s.id); add('name', s.name); add('color', s.color);
         add('roadmapStage', s.roadmapStage); add('githubStatus', s.githubStatus);
         if (s.closed) add('closed', i);
+        if (s.completion) add('completion', i);
+        if (s.started) add('started', i);
       });
       colForm.submit();
     };
@@ -500,7 +626,7 @@ export const ISSUES_JS = `
         for (var n = 2; taken(label); n++) label = 'New column ' + n;
         var firstClosed = -1;
         for (var k = 0; k < statuses.length; k++) if (statuses[k].closed) { firstClosed = k; break; }
-        statuses.splice(firstClosed < 0 ? statuses.length : firstClosed, 0, { id: '', name: label, color: 'blue', closed: false, roadmapStage: null, githubStatus: null });
+        statuses.splice(firstClosed < 0 ? statuses.length : firstClosed, 0, { id: '', name: label, color: 'blue', closed: false, roadmapStage: null, githubStatus: null, completion: false, started: false });
         try { sessionStorage.setItem('hw-col-rename', label); } catch (e) {}
         save();
         return;
@@ -511,7 +637,16 @@ export const ISSUES_JS = `
       var i = at(id);
       var what = act.getAttribute('data-col-act');
       if (what === 'rename') { act.closest('.is-colmenu').open = false; setTimeout(function () { rename(id); }, 0); return; }
-      if (what === 'closed') { statuses[i].closed = !statuses[i].closed; save(); return; }
+      // Mark as Completed (always closed) or Working (always open); a second column can't take a held role.
+      if (what === 'completion' || what === 'started') {
+        var on = !statuses[i][what];
+        statuses.forEach(function (s) { s[what] = false; });
+        statuses[i][what] = on;
+        if (on && what === 'completion') { statuses[i].closed = true; statuses[i].started = false; }
+        if (on && what === 'started') statuses[i].closed = false;
+        save();
+        return;
+      }
       if (what === 'delete') {
         var rest = statuses.filter(function (s) { return s.id !== id; });
         var to = rest.filter(function (s) { return s.closed === statuses[i].closed; })[0] || rest[0];

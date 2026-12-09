@@ -31,9 +31,11 @@ const request = (path: string, fields?: Record<string, string | string[]>) => {
   );
 };
 const page = async (path: string) => (await request(path)).text();
-const idFrom = (response: Response) =>
-  new URL(response.headers.get('location') ?? '', 'http://localhost').searchParams.get('issue') ??
-  '';
+const idFrom = (response: Response) => {
+  const params = new URL(response.headers.get('location') ?? '', 'http://localhost').searchParams;
+  // A new issue lands on the list (`arrive`); Combine opens the new one (`issue`).
+  return params.get('issue') ?? params.get('arrive') ?? '';
+};
 
 beforeEach(async () => {
   db = (await freshDb()).db;
@@ -51,17 +53,76 @@ describe('Issues screens', () => {
     const created = await request('/issues/new', { title: 'Export spins forever', kind: 'bug' });
     expect(created.status).toBe(303);
     await request('/issues/new', { title: 'Dark mode', kind: 'feature', statusId: 'planned' });
+    // A new issue is not opened: it lands on the list.
+    expect(created.headers.get('location')).toMatch(/\/issues\?arrive=[^&]+&notice=created$/);
     const list = await page('/issues');
     expect(list).toContain('ACME-1');
     expect(list).toContain('Export spins forever');
-    expect(list).toContain('aria-current="page">Issues<');
+    // The tools sit in the title row, with the settings gear and no tabs.
+    expect(list).toContain('class="is-tools"');
+    expect(list).toContain('aria-label="Issue settings"');
+    expect(list).not.toContain('<nav class="db-pagetabs"');
     const board = await page('/issues?view=board');
     expect(board).toContain('is-board');
     expect(board).toContain('Dark mode');
-    // The new-issue page opens only the Issues tab.
-    const fresh = await page('/issues/new');
-    const tabs = fresh.match(/<nav class="db-pagetabs"[\s\S]*?<\/nav>/)?.[0] ?? '';
-    expect(tabs.match(/aria-current="page"/g)?.length).toBe(1);
+    const fromBoard = await request('/issues/new', { title: 'Typo', kind: 'task', view: 'board' });
+    expect(fromBoard.headers.get('location')).toContain('/issues?view=board&arrive=');
+    const settings = await page('/issues/settings');
+    expect(settings).toContain('Issue settings');
+  });
+
+  it('filters by page, type and status from one menu, with chips that remove each', async () => {
+    await request('/issues/new', { title: 'Dark mode', kind: 'feature' });
+    const list = await page('/issues?kind=feature&status=closed');
+    expect(list).toContain('class="is-filter__n">2<');
+    expect(list).toMatch(/class="is-chip"[^>]*aria-label="Remove Type: Feature request"/);
+    expect(list).toMatch(/href="[^"]*\/issues\?status=closed"[^>]*aria-label="Remove Type/);
+    expect(list).toContain('No issues match');
+  });
+
+  it('keeps comments and History in the panel, and Ignore adds the Ignored column', async () => {
+    const id = idFrom(await request('/issues/new', { title: 'Pay fails', kind: 'bug' }));
+    await request('/issues/settings/people', { name: 'Ada Park', githubLogin: 'adapark' });
+    const commented = await request(`/issues/${id}`, {
+      action: 'comment',
+      body: 'Seen on Safari, see #ACME-1',
+      author: 'Ada Park',
+      back: `${BASE}/issues?issue=${id}`,
+    });
+    expect(commented.headers.get('location')).toContain('notice=commented');
+    await request(`/issues/${id}`, { action: 'update', statusId: 'planned' });
+    let panel = await page(`/issues?issue=${id}`);
+    expect(panel).toContain('Seen on Safari');
+    expect(panel).toContain('moved it from To review to Planned');
+    expect(panel.indexOf('moved it from')).toBeLessThan(panel.indexOf('Seen on Safari'));
+    expect(panel).toContain('name="author"');
+    const ignored = await request(`/issues/${id}`, {
+      action: 'ignore',
+      back: `${BASE}/issues?issue=${id}`,
+    });
+    expect(ignored.headers.get('location')).toContain('notice=ignored');
+    panel = await page(`/issues?issue=${id}`);
+    expect(panel).toContain('moved it from Planned to Ignored');
+    expect((await listIssueStatuses(db)).at(-1)?.name).toBe('Ignored');
+  });
+
+  it('completes and reopens from the card check, and copying for an agent starts the issue', async () => {
+    const id = idFrom(await request('/issues/new', { title: 'Retry webhooks', kind: 'task' }));
+    const board = await page('/issues?view=board');
+    expect(board).toContain('class="is-done"');
+    expect(board).toContain('Completed</span>');
+    expect(board).toContain('Working</span>');
+    await request(`/issues/${id}`, { action: 'complete', back: `${BASE}/issues?view=board` });
+    expect((await getIssue(db, id, { prefix: 'ACME' }))?.status.name).toBe('Closed');
+    // The Completed column shows on the open board, with what was just closed.
+    expect(await page('/issues?view=board')).toMatch(/data-card="[^"]+"[^>]*>|is-cardwrap--done/);
+    await request(`/issues/${id}`, { action: 'complete', back: `${BASE}/issues?view=board` });
+    expect((await getIssue(db, id, { prefix: 'ACME' }))?.status.name).toBe('To review');
+    const started = await request(`/issues/${id}`, { action: 'start', json: '1' });
+    expect(await started.json()).toMatchObject({ moved: true, status: { name: 'In progress' } });
+    const panel = await page(`/issues?issue=${id}`);
+    expect(panel).toContain('data-issue-start=');
+    expect(panel).toContain('to &quot;Testing&quot; with update_issue');
   });
 
   it('combines two issues into sub-issues and links keys in the description', async () => {
