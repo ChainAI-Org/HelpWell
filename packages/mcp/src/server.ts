@@ -330,6 +330,7 @@ export const TOOLS: Tool[] = [
           description: 'Words in the title, error or page, or a key like ACME-12.',
         },
         sort: { type: 'string', enum: ['people', 'recent', 'newest'] },
+        page: { type: 'string', description: 'Only issues seen on this page, e.g. "/checkout".' },
         limit: { type: 'integer', description: 'How many, 1-100. Defaults to 25.' },
       },
     },
@@ -338,7 +339,8 @@ export const TOOLS: Tool[] = [
     name: 'read_issue',
     description:
       'Read one issue by id or key (e.g. "ACME-12"): its description, the error message and ' +
-      'stack, sub-issues, linked issues and when and where it last happened.',
+      'stack, sub-issues, linked issues, when and where it last happened, the comments the team ' +
+      'wrote and its history.',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string', description: 'The issue id or key.' } },
@@ -372,7 +374,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'update_issue',
     description:
-      'Change an issue: move it to another status (e.g. "Waiting on release" once the fix is ' +
+      'Change an issue: move it to another status (e.g. "Testing" once the fix is ' +
       'merged), reassign it, or edit its title, type or description. Follows to GitHub when ' +
       'the issue is there and GITHUB_TOKEN is set.',
     inputSchema: {
@@ -386,6 +388,20 @@ export const TOOLS: Tool[] = [
         description: { type: 'string' },
       },
       required: ['id'],
+    },
+  },
+  {
+    name: 'comment_issue',
+    description:
+      'Leave a comment on an issue: what you found, what the pull request changes, or what is ' +
+      'left for a person to check. "#ACME-12" links another issue. Shows as "Coding agent".',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The issue id or key.' },
+        body: { type: 'string', description: 'The comment, in Markdown.' },
+      },
+      required: ['id', 'body'],
     },
   },
 ];

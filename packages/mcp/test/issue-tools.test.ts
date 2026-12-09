@@ -71,13 +71,28 @@ describe('issue tools', () => {
     expect(read.linked.map((l) => l.key)).toEqual(['ACME-1']);
   });
 
+  it('comments as the coding agent and reads comments and history back', async () => {
+    await runTool(db, 'comment_issue', { id: 'ACME-2', body: 'Opened a pull request.' });
+    const read = (await runTool(db, 'read_issue', { id: 'ACME-2' })) as {
+      comments: Array<{ author: string; body: string }>;
+      history: Array<{ by: string | null; what: string }>;
+    };
+    expect(read.comments).toMatchObject([
+      { author: 'Coding agent', body: 'Opened a pull request.' },
+    ]);
+    expect(read.history.slice(0, 2)).toEqual([
+      expect.objectContaining({ by: 'agent', what: 'moved it from To review to In progress' }),
+      expect.objectContaining({ by: 'agent', what: 'assigned it to Ada Park' }),
+    ]);
+  });
+
   it('says what exists when a status or person is unknown', async () => {
     const bad = await callTool(async () => db, 'update_issue', {
       id: 'ACME-2',
       status: 'Shipping',
     });
     expect(bad.isError).toBe(true);
-    expect(JSON.stringify(bad.content)).toContain('Waiting on release');
+    expect(JSON.stringify(bad.content)).toContain('Testing');
     const nobody = await callTool(async () => db, 'update_issue', {
       id: 'ACME-2',
       assignee: 'sam',

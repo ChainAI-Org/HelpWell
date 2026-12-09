@@ -11,6 +11,7 @@
 import { HelpWellError } from '@helpwell/core';
 import type { Db } from '@helpwell/core/db';
 import {
+  addIssueComment,
   createIssue,
   getIssue,
   githubAccessFrom,
@@ -67,6 +68,7 @@ export async function listIssuesTool(db: Db, args: ToolArgs) {
     ...(kind ? { kind } : {}),
     ...(sort ? { sort } : {}),
     ...(str(args, 'query') ? { q: str(args, 'query') } : {}),
+    ...(str(args, 'page') ? { path: str(args, 'page') } : {}),
     limit,
   });
   return list.map(summary);
@@ -88,7 +90,31 @@ export async function readIssueTool(db: Db, args: ToolArgs) {
     recent: issue.occurrences_
       .slice(0, 10)
       .map((o) => ({ at: o.at.toISOString(), path: o.path, browser: o.browser })),
+    // What the team wrote, oldest first, and what happened to it, newest first.
+    comments: issue.comments.map((c) => ({
+      author: c.author,
+      body: c.body,
+      at: c.createdAt.toISOString(),
+    })),
+    history: issue.history.slice(0, 30).map((h) => ({
+      at: h.at.toISOString(),
+      by: h.actor,
+      what: h.text,
+    })),
   };
+}
+
+/** A note on an issue from the coding agent: what it found, what it changed, what is left. */
+export async function commentIssueTool(db: Db, args: ToolArgs) {
+  const { issues: settings } = await issueSettings(db);
+  const issue = await getIssue(db, required(args, 'id'), { prefix: settings.keyPrefix });
+  if (!issue)
+    throw new HelpWellError('not_found', 'No such issue. Use list_issues for ids and keys.');
+  const id = await addIssueComment(db, issue.id, {
+    body: required(args, 'body'),
+    author: 'Coding agent',
+  });
+  return { id, issue: issue.key };
 }
 
 export async function createIssueTool(db: Db, args: ToolArgs) {
@@ -100,6 +126,7 @@ export async function createIssueTool(db: Db, args: ToolArgs) {
     statusId: await statusArg(db, args),
     assigneeId: await assigneeArg(db, args),
     origin: 'manual',
+    by: 'agent',
   });
   const issue = await getIssue(db, id, { prefix: settings.keyPrefix });
   return issue ? summary(issue) : { id };
@@ -112,13 +139,18 @@ export async function updateIssueTool(db: Db, args: ToolArgs) {
     throw new HelpWellError('not_found', 'No such issue. Use list_issues for ids and keys.');
   const statusId = await statusArg(db, args);
   const kind = enumArg(args, 'kind', ISSUE_KINDS);
-  const change = await updateIssue(db, current.id, {
-    ...(str(args, 'title') ? { title: str(args, 'title') } : {}),
-    ...(kind ? { kind } : {}),
-    ...(typeof args?.description === 'string' ? { description: args.description } : {}),
-    ...(statusId ? { statusId } : {}),
-    ...(args?.assignee !== undefined ? { assigneeId: await assigneeArg(db, args) } : {}),
-  });
+  const change = await updateIssue(
+    db,
+    current.id,
+    {
+      ...(str(args, 'title') ? { title: str(args, 'title') } : {}),
+      ...(kind ? { kind } : {}),
+      ...(typeof args?.description === 'string' ? { description: args.description } : {}),
+      ...(statusId ? { statusId } : {}),
+      ...(args?.assignee !== undefined ? { assigneeId: await assigneeArg(db, args) } : {}),
+    },
+    { by: 'agent' },
+  );
   if (change) {
     // GitHub is best effort: the change here stands whatever GitHub says.
     await pushIssueChange(db, current.id, change, {
