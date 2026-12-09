@@ -351,7 +351,8 @@ export const TOOLS: Tool[] = [
     name: 'create_issue',
     description:
       'Add an issue: a bug you found, a feature to build, or a task. Write "#ACME-12" in the ' +
-      'description to link another issue.',
+      'description to link another issue. "parent" makes it a sub-issue; "roadmap" puts a ' +
+      'card for it on an internal roadmap that moves with its status.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -361,12 +362,22 @@ export const TOOLS: Tool[] = [
           enum: ['bug', 'feature', 'task'],
           description: 'Defaults to "task".',
         },
-        description: { type: 'string', description: 'Markdown.' },
+        description: { type: 'string', description: 'Markdown. Links welcome.' },
         status: {
           type: 'string',
           description: 'A status name or id. Defaults to the first open one.',
         },
         assignee: { type: 'string', description: "A person's GitHub username or name." },
+        parent: {
+          type: 'string',
+          description: 'Make it a sub-issue of this issue (id or key). One level deep.',
+        },
+        dueOn: { type: 'string', description: 'A due date, YYYY-MM-DD.' },
+        estimate: { type: 'string', description: 'Like "3 days" or "5 points".' },
+        roadmap: {
+          type: 'string',
+          description: 'An internal roadmap, by name or id (list_issue_roadmaps).',
+        },
       },
       required: ['title'],
     },
@@ -375,8 +386,9 @@ export const TOOLS: Tool[] = [
     name: 'update_issue',
     description:
       'Change an issue: move it to another status (e.g. "Testing" once the fix is ' +
-      'merged), reassign it, or edit its title, type or description. Follows to GitHub when ' +
-      'the issue is there and GITHUB_TOKEN is set.',
+      'merged), reassign it, edit its title, type, description, due date or estimate, or put ' +
+      'it under another issue as a sub-issue ("parent", or "none" to take it out). Follows to ' +
+      'GitHub when the issue is there and GITHUB_TOKEN is set.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -386,6 +398,9 @@ export const TOOLS: Tool[] = [
         title: { type: 'string' },
         kind: { type: 'string', enum: ['bug', 'feature', 'task'] },
         description: { type: 'string' },
+        parent: { type: 'string', description: 'An issue id or key, or "none".' },
+        dueOn: { type: 'string', description: 'YYYY-MM-DD, or "none" to clear it.' },
+        estimate: { type: 'string', description: 'Like "3 days", or "none" to clear it.' },
       },
       required: ['id'],
     },
@@ -402,6 +417,62 @@ export const TOOLS: Tool[] = [
         body: { type: 'string', description: 'The comment, in Markdown.' },
       },
       required: ['id', 'body'],
+    },
+  },
+  {
+    name: 'combine_issues',
+    description:
+      'Make one new issue with the chosen issues under it as sub-issues, each kept whole, so ' +
+      'they can be worked through together. For the same problem reported twice, use ' +
+      'merge_issues.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ids: { type: 'array', items: { type: 'string' }, description: 'Issue ids or keys.' },
+        title: { type: 'string', description: "The new issue's title." },
+        kind: { type: 'string', enum: ['bug', 'feature', 'task'] },
+        description: { type: 'string' },
+        status: { type: 'string' },
+        assignee: { type: 'string' },
+      },
+      required: ['ids', 'title'],
+    },
+  },
+  {
+    name: 'merge_issues',
+    description:
+      "The same problem reported more than once becomes one issue: the duplicates' " +
+      'conversations, occurrences and people move into the one kept. It cannot be undone.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The issue to keep (id or key).' },
+        duplicates: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'The duplicates (ids or keys).',
+        },
+      },
+      required: ['id', 'duplicates'],
+    },
+  },
+  {
+    name: 'list_issue_roadmaps',
+    description: 'The internal roadmaps issues can go on. Issues never go on a public roadmap.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'add_issue_to_roadmap',
+    description:
+      'Put an issue on an internal roadmap as a card that moves with its status. Without ' +
+      '"roadmap", the first internal one.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The issue id or key.' },
+        roadmap: { type: 'string', description: 'An internal roadmap, by name or id.' },
+      },
+      required: ['id'],
     },
   },
 ];

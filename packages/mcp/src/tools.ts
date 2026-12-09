@@ -27,9 +27,13 @@ import {
 import { plainSnippet, searchArticles } from '@helpwell/core/search';
 import { sql } from 'drizzle-orm';
 import {
+  addIssueToRoadmapTool,
+  combineIssuesTool,
   commentIssueTool,
   createIssueTool,
+  listIssueRoadmapsTool,
   listIssuesTool,
+  mergeIssuesTool,
   readIssueTool,
   updateIssueTool,
 } from './issue-tools.js';
@@ -345,6 +349,10 @@ export const TOOL_NAMES = [
   'create_issue',
   'update_issue',
   'comment_issue',
+  'combine_issues',
+  'merge_issues',
+  'list_issue_roadmaps',
+  'add_issue_to_roadmap',
 ] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -374,6 +382,10 @@ const HANDLERS: Record<ToolName, Handler> = {
   create_issue: createIssueTool,
   update_issue: updateIssueTool,
   comment_issue: commentIssueTool,
+  combine_issues: combineIssuesTool,
+  merge_issues: mergeIssuesTool,
+  list_issue_roadmaps: (db) => listIssueRoadmapsTool(db),
+  add_issue_to_roadmap: addIssueToRoadmapTool,
 };
 
 export function isToolName(name: string): name is ToolName {

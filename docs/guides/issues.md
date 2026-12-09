@@ -153,8 +153,33 @@ because GitHub did.
 The MCP server has `list_issues`, `read_issue`, `create_issue`,
 `update_issue` and `comment_issue`, so an agent can pick the issue that reaches
 the most people, read its stack and the team's comments, fix it, move it to
-**Testing**, and say what it changed. Its changes show as the coding agent in
-History. Contacts are never included.
+**Testing**, and say what it changed. It can also add an issue as a sub-issue
+(`parent`) or with a due date and estimate, `combine_issues` several under a new
+one, `merge_issues` duplicates, and put an issue on an internal roadmap
+(`list_issue_roadmaps`, `add_issue_to_roadmap`). Its changes show as the coding
+agent in History. Contacts are never included.
+
+### From a terminal
+
+`helpwell issues` does the same from the command line, on the same database as
+the app. Name issues by key, statuses and people as the board shows them, and
+add `--json` for scripts and agents:
+
+```bash
+helpwell issues                                   # the open issues
+helpwell issues show ACME-12
+helpwell issues create --title "Usage billing" --kind feature \
+  --description "Spec: https://…" --status Planned --roadmap "Q1 plan"
+helpwell issues create --title "Monthly cap" --parent ACME-12
+helpwell issues update ACME-13 --status "In progress" --assignee adapark
+helpwell issues comment ACME-13 --body "Opened a pull request."
+helpwell issues combine ACME-3 ACME-7 --title "Checkout fixes"
+helpwell issues merge ACME-3 ACME-9           # ACME-9 folds into ACME-3
+helpwell issues roadmaps
+helpwell issues roadmap ACME-12 --roadmap "Q1 plan"
+```
+
+Changes show under your git user name in History.
 
 ### Turning it off
 

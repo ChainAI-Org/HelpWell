@@ -5,7 +5,12 @@
  */
 
 import type { Db } from '@helpwell/core/db';
-import { capturedError, recordCapturedErrors, saveIssuePerson } from '@helpwell/core/repos';
+import {
+  capturedError,
+  createRoadmap,
+  recordCapturedErrors,
+  saveIssuePerson,
+} from '@helpwell/core/repos';
 import { SettingsStore } from '@helpwell/core/settings';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { callTool } from '../src/server.js';
@@ -98,5 +103,56 @@ describe('issue tools', () => {
       assignee: 'sam',
     });
     expect(JSON.stringify(nobody.content)).toContain('adapark');
+  });
+
+  it('nests, combines, merges and plans issues by key', async () => {
+    const parent = (await runTool(db, 'create_issue', {
+      title: 'AI chat spend limits and usage billing',
+      kind: 'feature',
+      description: 'Spec: https://docs.example.test/spend',
+      dueOn: '2027-01-15',
+      estimate: '2 weeks',
+    })) as { key: string; dueOn: string; estimate: string };
+    expect(parent).toMatchObject({ dueOn: '2027-01-15', estimate: '2 weeks' });
+    const sub = (await runTool(db, 'create_issue', {
+      title: 'Monthly cap',
+      parent: parent.key,
+    })) as { key: string; parent: { key: string } };
+    expect(sub.parent.key).toBe(parent.key);
+    const out = (await runTool(db, 'update_issue', { id: sub.key, parent: 'none' })) as {
+      parent: unknown;
+    };
+    expect(out.parent).toBeNull();
+    const combined = (await runTool(db, 'combine_issues', {
+      ids: [sub.key, parent.key],
+      title: 'Usage billing',
+    })) as { key: string; subIssues: Array<{ key: string }> };
+    expect(combined.subIssues.map((s) => s.key).sort()).toEqual([parent.key, sub.key].sort());
+    const dupe = (await runTool(db, 'create_issue', { title: 'Spend caps' })) as { key: string };
+    const kept = (await runTool(db, 'merge_issues', {
+      id: sub.key,
+      duplicates: [dupe.key],
+    })) as { key: string };
+    expect(kept.key).toBe(sub.key);
+    expect(((await runTool(db, 'read_issue', { id: dupe.key })) as { key: string }).key).toBe(
+      sub.key,
+    );
+    const none = await callTool(async () => db, 'add_issue_to_roadmap', { id: parent.key });
+    expect(JSON.stringify(none.content)).toContain('no internal roadmap');
+    // The starting public roadmap is never offered.
+    await createRoadmap(db, { name: 'Q1 plan', visibility: 'internal' });
+    expect(await runTool(db, 'list_issue_roadmaps', {})).toEqual([
+      expect.objectContaining({ name: 'Q1 plan' }),
+    ]);
+    const card = (await runTool(db, 'add_issue_to_roadmap', {
+      id: parent.key,
+      roadmap: 'q1 plan',
+    })) as { roadmapItemId: string };
+    expect(card.roadmapItemId).toBeTruthy();
+    const onPlan = (await runTool(db, 'create_issue', {
+      title: 'Usage meter',
+      roadmap: 'Q1 plan',
+    })) as { key: string };
+    expect(onPlan.key).toMatch(/^ACME-/);
   });
 });

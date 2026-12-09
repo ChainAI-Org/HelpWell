@@ -7,7 +7,7 @@
  * else.
  */
 
-import { isHelpWellError } from '@helpwell/core';
+import { HelpWellError, isHelpWellError } from '@helpwell/core';
 import { bool, num, parseArgs, str } from './args.js';
 import { ask, dev } from './commands/ask.js';
 import { capture } from './commands/capture.js';
@@ -18,6 +18,17 @@ import { doctor } from './commands/doctor.js';
 import { runEvals } from './commands/evals.js';
 import { IMPORT_SOURCES, runImport } from './commands/import.js';
 import { init } from './commands/init.js';
+import {
+  issuesCombine,
+  issuesComment,
+  issuesCreate,
+  issuesList,
+  issuesMerge,
+  issuesRoadmap,
+  issuesRoadmaps,
+  issuesShow,
+  issuesUpdate,
+} from './commands/issues.js';
 import { link, linkStatus, unlink } from './commands/link.js';
 import { PROMPT_TOPICS, prompt } from './commands/prompt.js';
 import { settingsPull, settingsPush } from './commands/settings.js';
@@ -259,6 +270,56 @@ const COMMANDS: CommandSpec[] = [
     ],
   },
   {
+    name: 'issues',
+    summary: 'List the open issues: errors, bugs, feature requests and tasks',
+    usage:
+      'helpwell issues [list] [--status open | closed | all | <status>] [--kind bug | feature | task] [--query words] [--limit 25]',
+  },
+  {
+    name: 'issues show',
+    summary: 'Read one issue: description, sub-issues and comments',
+    usage: 'helpwell issues show ACME-12',
+  },
+  {
+    name: 'issues create',
+    summary: 'Add an issue, optionally as a sub-issue or on an internal roadmap',
+    usage:
+      'helpwell issues create --title "…" [--kind feature] [--description "…"] [--status "Planned"] [--assignee adapark] [--parent ACME-3] [--due 2027-01-31] [--estimate "3 days"] [--roadmap "Q1 plan"]',
+  },
+  {
+    name: 'issues update',
+    summary: 'Move an issue along, reassign it, edit it or nest it under another',
+    usage:
+      'helpwell issues update ACME-12 [--status "Testing"] [--assignee name | ""] [--title "…"] [--kind task] [--description "…"] [--parent ACME-3 | none] [--due date | none] [--estimate "…" | none]',
+  },
+  {
+    name: 'issues comment',
+    summary: 'Comment on an issue',
+    usage:
+      'helpwell issues comment ACME-12 --body "Opened a pull request." [--author "Coding agent"]',
+  },
+  {
+    name: 'issues combine',
+    summary: 'Make one new issue with the chosen issues under it as sub-issues',
+    usage:
+      'helpwell issues combine ACME-3 ACME-7 --title "…" [--kind] [--description] [--status] [--assignee]',
+  },
+  {
+    name: 'issues merge',
+    summary: 'Fold duplicates of the same problem into the issue kept',
+    usage: 'helpwell issues merge ACME-3 ACME-9 ACME-11',
+  },
+  {
+    name: 'issues roadmaps',
+    summary: 'The internal roadmaps issues can go on',
+    usage: 'helpwell issues roadmaps',
+  },
+  {
+    name: 'issues roadmap',
+    summary: 'Put an issue on an internal roadmap as a card that moves with its status',
+    usage: 'helpwell issues roadmap ACME-12 [--roadmap "Q1 plan"]',
+  },
+  {
     name: 'prompt',
     summary: 'Print any setup step as a prompt for an AI assistant',
     usage: 'helpwell prompt [topic] [--copy] [--json]',
@@ -334,7 +395,9 @@ export async function run(argv: string[], cwd = process.cwd()): Promise<RunResul
   }
 
   const name =
-    sub && ['docs', 'settings', 'webhooks'].includes(command) ? `${command} ${sub}` : command;
+    sub && ['docs', 'settings', 'webhooks', 'issues'].includes(command)
+      ? `${command} ${sub}`
+      : command;
   if (json) {
     if (command === 'dev') {
       writeJson({
@@ -561,6 +624,89 @@ async function dispatch(
         fail(`Unknown: helpwell webhooks ${sub}`);
         detail('Try `helpwell webhooks`, `helpwell webhooks retry` or `helpwell webhooks test`.');
         return { exitCode: 1 };
+      }
+
+      case 'issues': {
+        const fields = {
+          cwd,
+          url,
+          title: str(flags, 'title'),
+          kind: str(flags, 'kind'),
+          description: str(flags, 'description'),
+          status: str(flags, 'status'),
+          assignee: str(flags, 'assignee'),
+          parent: str(flags, 'parent'),
+          due: str(flags, 'due'),
+          estimate: str(flags, 'estimate'),
+          roadmap: str(flags, 'roadmap'),
+        };
+        const target = positionals[2];
+        const needTarget = () => {
+          if (!target)
+            throw new HelpWellError(
+              'bad_request',
+              `Say which issue: helpwell issues ${sub} ACME-12`,
+            );
+          return target;
+        };
+        switch (sub) {
+          case undefined:
+          case 'list':
+            return {
+              exitCode: 0,
+              result: await issuesList({
+                cwd,
+                url,
+                status: fields.status,
+                kind: fields.kind,
+                query: str(flags, 'query', 'q'),
+                limit: num(flags, 'limit'),
+              }),
+            };
+          case 'show':
+            return { exitCode: 0, result: await issuesShow({ cwd, url, id: needTarget() }) };
+          case 'create':
+            return { exitCode: 0, result: await issuesCreate(fields) };
+          case 'update':
+            return { exitCode: 0, result: await issuesUpdate({ ...fields, id: needTarget() }) };
+          case 'comment':
+            return {
+              exitCode: 0,
+              result: await issuesComment({
+                cwd,
+                url,
+                id: needTarget(),
+                body: str(flags, 'body'),
+                author: str(flags, 'author'),
+              }),
+            };
+          case 'combine':
+            return {
+              exitCode: 0,
+              result: await issuesCombine({ ...fields, ids: positionals.slice(2) }),
+            };
+          case 'merge':
+            return {
+              exitCode: 0,
+              result: await issuesMerge({
+                cwd,
+                url,
+                id: needTarget(),
+                duplicates: positionals.slice(3),
+              }),
+            };
+          case 'roadmaps':
+            return { exitCode: 0, result: await issuesRoadmaps({ cwd, url }) };
+          case 'roadmap':
+            return {
+              exitCode: 0,
+              result: await issuesRoadmap({ cwd, url, id: needTarget(), roadmap: fields.roadmap }),
+            };
+          default:
+            fail(`Unknown: helpwell issues ${sub}`);
+            detail('Try list, show, create, update, comment, combine, merge, roadmaps or roadmap.');
+            return { exitCode: 1 };
+        }
       }
 
       case 'link': {

@@ -102,9 +102,13 @@ Run it from the repo HelpWell is installed in, or set `HELPWELL_PROJECT_DIR` to 
 | `run_evals` | Replay `helpwell/evals.json` through the agent and score it, failures first. |
 | `list_issues` | Errors the widget caught, bugs, feature requests and tasks, most people affected first. |
 | `read_issue` | One issue by id or key: description, error and stack, sub-issues, where it last happened, comments and history. |
-| `create_issue` | Add a bug, feature or task. `#ACME-12` in the description links another issue. |
-| `update_issue` | Move an issue to another status, reassign it, or edit it. Follows to GitHub when it is there. |
+| `create_issue` | Add a bug, feature or task, optionally as a sub-issue or on an internal roadmap. `#ACME-12` in the description links another issue. |
+| `update_issue` | Move an issue to another status, reassign it, edit it, set its due date or estimate, or nest it under another issue. Follows to GitHub when it is there. |
 | `comment_issue` | Leave a comment on an issue, shown as "Coding agent". |
+| `combine_issues` | One new issue with the chosen issues under it as sub-issues, each kept whole. |
+| `merge_issues` | Fold duplicates of the same problem into the one kept. |
+| `list_issue_roadmaps` | The internal roadmaps issues can go on. |
+| `add_issue_to_roadmap` | Put an issue on an internal roadmap as a card that moves with its status. |
 
 Articles are files, so a new or changed article arrives as a change in the repo for a person to review, the same as one written by hand. `generate_changelog`, `capture_screenshots` and `import_docs` run the repo's own `helpwell` CLI with `--json`, so they need `helpwell` installed there.
 
