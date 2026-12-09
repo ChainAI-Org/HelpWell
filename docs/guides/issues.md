@@ -8,8 +8,8 @@ in one tracker that keeps GitHub in step.
 ## Issues
 
 The widget already runs on your pages, so it can see what goes wrong there.
-Every JavaScript error and unhandled promise rejection on a page with the
-widget becomes an issue, with no extra script and no session recording. Bugs
+JavaScript errors and unhandled promise rejections on pages with the widget
+become issues, with no extra script and no session recording. Bugs
 and feature requests also come from conversations, and anything else the team
 adds by hand.
 
@@ -24,9 +24,24 @@ undefined` on report 41 and on report 97 is one issue. Each issue counts how
 often it happened and how many different people it reached, and the list is
 sorted by people affected, so the thing hurting the most customers is on top.
 
+### Only clear bugs show
+
+An error one person hit once is often their browser, an extension or a flaky
+network, not your code. So a caught error stays out of Issues until it is
+clearly a bug: two different people hit it, or it comes up in a conversation.
+Until then it is counted quietly, and the moment it crosses the line it shows
+in the list (and goes to GitHub, if that is automatic), with a line saying why:
+"Your code threw this error for 2 people." An error from a script on another
+site never shows on its own. Coding agents see the same list through `list_issues`.
+
+Some errors are dropped before they are stored at all: script errors from
+other origins, `ResizeObserver` noise, errors thrown by browser extensions and
+in-app webviews (`chrome-extension://`, `__gCrWeb`, `window.ethereum` and the
+like), sources that are not a web address, the widget's own errors, and
+anything sent by a robot.
+
 Only the message, the stack, the page path (without its query) and the browser
-are kept. Script errors from other origins, `ResizeObserver` noise, browser
-extensions and the widget's own errors are skipped. The widget sends at most
+are kept. The widget sends at most
 ten errors a page, a short moment after they happen or as the page goes away,
 and the API takes 30 a minute from one visitor.
 
