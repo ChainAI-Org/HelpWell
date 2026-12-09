@@ -72,7 +72,10 @@ export const ISSUE_STYLES = `
 .is-col:hover { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--c) 26%, transparent); }
 .is-col[data-color=red] { --c: #e5484d; } .is-col[data-color=purple] { --c: #7a3beb; } .is-col[data-color=blue] { --c: #2563eb; } .is-col[data-color=orange] { --c: #d97706; } .is-col[data-color=green] { --c: #16a34a; } .is-col[data-color=pink] { --c: #d6409f; } .is-col[data-color=teal] { --c: #12a594; }
 .is-col[data-color=yellow] { --c: #c9a200; } .is-col[data-color=indigo] { --c: #4f46e5; } .is-col[data-color=cyan] { --c: #0891b2; } .is-col[data-color=slate] { --c: #64748b; }
-.is-col--over { background: color-mix(in srgb, var(--c) 11%, var(--hw-ground)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 42%, transparent); }
+/* The drop highlight is an inset tint that eases in over the column's gradient (a gradient cannot animate). */
+.is-col { box-shadow: inset 0 0 0 999px transparent, 0 0 0 0 transparent; }
+.is-col:hover { box-shadow: inset 0 0 0 999px transparent, 0 0 0 1.5px color-mix(in srgb, var(--c) 26%, transparent); }
+.is-col--over, .is-col--over:hover { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--c) 7%, transparent), 0 0 0 2px color-mix(in srgb, var(--c) 42%, transparent); }
 .is-col__head { display: flex; align-items: center; gap: 8px; padding: 2px 4px; }
 .is-col__count { color: var(--hw-muted); font-weight: 600; font-size: 12.5px; }
 .is-col__cards { display: grid; gap: 10px; }
