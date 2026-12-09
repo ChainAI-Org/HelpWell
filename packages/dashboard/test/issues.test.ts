@@ -62,6 +62,10 @@ describe('Issues screens', () => {
     expect(list).toContain('class="is-tools"');
     expect(list).toContain('aria-label="Issue settings"');
     expect(list).not.toContain('<nav class="db-pagetabs"');
+    // Only a name is needed; the form says so on Description.
+    expect(await page('/issues/new')).toContain(
+      'Description <span class="db-field__opt">(optional)</span>',
+    );
     const board = await page('/issues?view=board');
     expect(board).toContain('is-board');
     expect(board).toContain('Dark mode');

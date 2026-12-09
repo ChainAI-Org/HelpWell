@@ -312,6 +312,7 @@ a.db-pill:hover { text-decoration: underline; }
 
 .db-field { display: block; margin-bottom: 16px; }
 .db-field__label { display: block; font-size: 12.5px; font-weight: 650; margin-bottom: 5px; }
+.db-field__opt { font-weight: 500; color: var(--hw-muted); }
 .db-field__hint { margin: 4px 0 0; font-size: 12px; color: var(--hw-muted); }
 .db-input, .db-select, .db-textarea {
   width: 100%;

@@ -985,7 +985,7 @@ export function newIssuePage(
   </fieldset>
   ${field('Title', html`<input class="db-input" name="title" value="${values.title}" maxlength="200" required autofocus placeholder="What is wrong, or what to do">`)}
   ${field(
-    'Description',
+    html`Description <span class="db-field__opt">(optional)</span>`,
     html`<textarea class="db-textarea" name="description" rows="8" data-issue-mentions placeholder="Steps, what should happen, links. Type # to link another issue.">${values.description}</textarea>`,
     'Markdown works. #ID links another issue.',
   )}

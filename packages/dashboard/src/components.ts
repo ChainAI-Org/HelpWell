@@ -246,7 +246,7 @@ export function searchBox(action: string, value: string, placeholder: string): R
 }
 
 export function field(
-  label: string,
+  label: string | RawHtml,
   input: RawHtml,
   hint?: string | null,
   error?: string | null,
