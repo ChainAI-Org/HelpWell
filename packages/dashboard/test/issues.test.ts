@@ -73,6 +73,12 @@ describe('Issues screens', () => {
     expect(fromBoard.headers.get('location')).toContain('/issues?view=board&arrive=');
     const settings = await page('/issues/settings');
     expect(settings).toContain('Issue settings');
+    expect(settings).toContain('aria-label="Close settings"');
+    // The panel edits the name and description in place, with no Edit button.
+    const panel = await page(`/issues?issue=${idFrom(created)}`);
+    expect(panel).toContain('<span class="db-sr">Edit the name</span>');
+    expect(panel).toContain('<span class="is-desc__add">Add a description</span>');
+    expect(panel).not.toContain('class="is-link">Edit<');
   });
 
   it('filters by page, type and status from one menu, with chips that remove each', async () => {

@@ -117,7 +117,14 @@ export const ISSUE_STYLES = `
 .is-edit--title > summary:hover { background: var(--hw-inner); }
 .is-edit--title[open] > summary { display: none; }
 .is-edit__form { display: grid; gap: 8px; margin-top: 8px; }
-.is-edit--title .is-edit__form { margin-top: 0; grid-template-columns: minmax(0, 1fr) auto; }
+.is-edit--title .is-edit__form { margin-top: 0; grid-template-columns: minmax(0, 1fr); }
+.is-edit__title { font-size: 19px; font-weight: 650; letter-spacing: -.01em; }
+.is-edit--desc > summary { display: block; border-radius: 10px; padding: 6px 8px; margin: -6px -8px; cursor: text; transition: background .18s ease-in-out; }
+.is-edit--desc > summary:hover { background: var(--hw-inner); }
+.is-edit--desc[open] > summary { display: none; }
+.is-edit--desc .is-edit__form { margin-top: 0; }
+.is-desc__add { color: var(--hw-muted); font-size: 14px; }
+.is-edit__actions { display: flex; gap: 8px; }
 .is-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; border: 1px solid var(--hw-card-edge); border-radius: 13px; overflow: hidden; background: color-mix(in oklab, var(--hw-inner) 45%, var(--hw-surface)); }
 .is-controls > .is-control:nth-child(odd) { border-right: 1px solid var(--hw-card-edge); }
 .is-controls > .is-control:nth-child(-n+2) { border-bottom: 1px solid var(--hw-card-edge); }

@@ -59,6 +59,7 @@ import {
   updateIssue,
 } from '@helpwell/core/repos';
 import type { Settings, SettingsStore } from '@helpwell/core/settings';
+import { html, icon, raw, safeHref } from '@helpwell/ui';
 import { button } from './components.js';
 import { estimateFromForm, formHasEstimate } from './estimate.js';
 import { can, type DashboardContext } from './layout.js';
@@ -182,7 +183,7 @@ export async function issuesScreens(
       'issues',
       {
         title: 'Issue settings',
-        actions: button('Issues', { href: base, glyph: 'back' }),
+        actions: html`${button('Issues', { href: base, glyph: 'back' })}<a class="is-close" href="${raw(safeHref(base))}" aria-label="Close settings">${raw(icon('close', 16))}</a>`,
       },
       issueSettingsPage(context, {
         settings,

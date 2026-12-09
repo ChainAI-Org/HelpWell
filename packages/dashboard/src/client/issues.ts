@@ -21,6 +21,9 @@
  * - the panel's left edge drags to resize it, kept per browser;
  * - a new issue glides into its row or column;
  * - the comment box remembers who you comment as;
+ * - the issue's name and description edit in place: click the text (the name
+ *   puts the cursor where you clicked); Enter or clicking away saves the name,
+ *   Escape or Cancel puts either back as it was;
  * - Escape closes the panel and any open menu.
  * Everything here has a plain form underneath it for a page without script.
  */
@@ -106,6 +109,61 @@ export const ISSUES_JS = `
       move.submit();
     });
   }
+
+  // Edit in place: the name and the description open where they are.
+  document.querySelectorAll('.is-edit--title, .is-edit--desc').forEach(function (details) {
+    var form = details.querySelector('form');
+    var field = form && form.querySelector('input[name="title"], textarea[name="description"]');
+    if (!field) return;
+    var original = field.value;
+    var summary = details.querySelector('summary');
+    var caret = null;
+    summary.addEventListener('click', function (event) {
+      // A link or image in the description still opens; only the text edits.
+      var link = event.target.closest('a');
+      if (link) {
+        event.preventDefault();
+        if (link.target === '_blank') window.open(link.href, '_blank', 'noopener');
+        else window.location.href = link.href;
+        return;
+      }
+      caret = null;
+      var title = summary.querySelector('.is-panel__title');
+      if (title && document.caretRangeFromPoint) {
+        var range = document.caretRangeFromPoint(event.clientX, event.clientY);
+        if (range && title.contains(range.startContainer)) {
+          var before = document.createRange();
+          before.setStart(title, 0);
+          before.setEnd(range.startContainer, range.startOffset);
+          caret = before.toString().length;
+        }
+      }
+    });
+    var close = function () { field.value = original; details.open = false; };
+    details.addEventListener('toggle', function () {
+      if (!details.open) return;
+      field.focus();
+      var at = caret === null ? field.value.length : Math.min(caret, field.value.length);
+      field.setSelectionRange(at, at);
+    });
+    var sending = false;
+    form.addEventListener('submit', function () { sending = true; });
+    field.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && !document.querySelector('.hw-mentions')) {
+        event.preventDefault(); event.stopPropagation(); close();
+      } else if (event.key === 'Enter' && (field.tagName === 'INPUT' || event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        if (field.value.trim() && field.value !== original) form.requestSubmit(); else close();
+      }
+    });
+    var cancel = form.querySelector('[data-edit-cancel]');
+    if (cancel) cancel.addEventListener('click', close);
+    // The name saves when you click away; the description keeps its Save button.
+    if (field.tagName === 'INPUT') field.addEventListener('blur', function () {
+      if (sending) return;
+      if (field.value.trim() && field.value !== original) form.requestSubmit(); else close();
+    });
+  });
 
   document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') return;

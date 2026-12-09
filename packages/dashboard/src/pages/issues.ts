@@ -690,28 +690,29 @@ export function issuePanel(
 
   const title = edit
     ? html`<details class="is-edit is-edit--title">
-  <summary><h2 class="is-panel__title">${issue.title}</h2><span class="db-sr">Edit the title</span></summary>
-  <form method="post" action="${action}" class="is-edit__form">${hidden}<input type="hidden" name="action" value="update">
-    <input class="db-input" name="title" value="${issue.title}" maxlength="200" required aria-label="Title">
-    ${button('Save', { tone: 'primary' })}
+  <summary><h2 class="is-panel__title">${issue.title}</h2><span class="db-sr">Edit the name</span></summary>
+  <form method="post" action="${action}" class="is-edit__form" data-edit-inline>${hidden}<input type="hidden" name="action" value="update">
+    <input class="db-input is-edit__title" name="title" value="${issue.title}" maxlength="200" required aria-label="Name">
+    <button class="db-sr" type="submit">Save</button>
   </form>
 </details>`
     : html`<h2 class="is-panel__title">${issue.title}</h2>`;
 
+  const shown = issue.description
+    ? html`<div class="is-desc hw-md">${raw(descriptionHtml(context, issue))}</div>`
+    : null;
+  // Click the text itself to edit it; links in it still open.
   const description = html`<section class="is-section">
-  <div class="is-section__head"><h3>Description</h3>${
-    edit
-      ? html`<details class="is-edit is-edit--desc"><summary class="is-link">${issue.description ? 'Edit' : 'Add'}</summary>
-    <form method="post" action="${action}" class="is-edit__form">${hidden}<input type="hidden" name="action" value="update">
-      <textarea class="db-textarea" name="description" rows="7" data-issue-mentions data-except="${issue.id}" placeholder="What happens, what should happen. Type # to link another issue.">${issue.description}</textarea>
-      ${button('Save', { tone: 'primary' })}
-    </form></details>`
-      : null
-  }</div>
+  <div class="is-section__head"><h3>Description</h3></div>
   ${
-    issue.description
-      ? html`<div class="is-desc hw-md">${raw(descriptionHtml(context, issue))}</div>`
-      : html`<p class="db-muted">No description yet.</p>`
+    edit
+      ? html`<details class="is-edit is-edit--desc">
+    <summary>${shown ?? html`<span class="is-desc__add">Add a description</span>`}<span class="db-sr">Edit the description</span></summary>
+    <form method="post" action="${action}" class="is-edit__form" data-edit-desc>${hidden}<input type="hidden" name="action" value="update">
+      <textarea class="db-textarea" name="description" rows="7" data-issue-mentions data-except="${issue.id}" placeholder="What happens, what should happen. Type # to link another issue.">${issue.description}</textarea>
+      <div class="is-edit__actions">${button('Save', { tone: 'primary' })}<button class="db-btn" type="button" data-edit-cancel>Cancel</button></div>
+    </form></details>`
+      : (shown ?? html`<p class="db-muted">No description yet.</p>`)
   }
 </section>`;
 
