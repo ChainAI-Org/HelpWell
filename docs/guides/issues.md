@@ -30,17 +30,25 @@ extensions and the widget's own errors are skipped. The widget sends at most
 ten errors a page, a short moment after they happen or as the page goes away,
 and the API takes 30 a minute from one visitor.
 
-A fixed issue that comes back reopens and is marked **Came back**. One you set
-to Ignored stays ignored. Both can be turned off in **Issues → Settings**.
+A fixed issue that comes back reopens and is marked **Came back**. One you
+ignore stays ignored, and repeats of it join it quietly. Both can be turned off
+in **Issues → Settings** (the gear at the right of the title row).
 
 ### Working an issue
 
 Click a row and the issue opens in a panel beside the list: status, assignee,
 due date and estimate, the description, the error with its stack, every recent
-occurrence, the conversations it came from, and its sub-issues. The top of the
-panel keeps two actions in reach, **Copy for coding agent** and **Add
-sub-issue**; GitHub, the roadmap, **Merge duplicates** and **Ignore** are in
-the **More** menu.
+occurrence, the conversations it came from, its sub-issues, comments and
+History. The top of the panel keeps two actions in reach, **Copy for coding
+agent** and **Add sub-issue**; a caught error also shows **Ignore issue**.
+GitHub, the roadmap and **Merge duplicates** are in the **More** menu. Drag the
+panel's left edge to make it wider or narrower; the width is kept for next
+time.
+
+The title row holds the rest: **List** or **Board**, search, one **Filter**
+menu (status, type, assignee, the page an error happened on, and the sort),
+**New issue**, and the gear for settings. Each filter in use shows as a chip
+under it, and the chip's × drops it.
 
 <img src="../readme/issues-panel.webp" alt="An issue's panel: status, assignee, due date and estimate, Copy for coding agent and Add sub-issue, a description with links to other issues, and two sub-issues with progress" width="100%">
 
@@ -59,28 +67,42 @@ the **More** menu.
   reorder them. On a phone, use the Add buttons instead.
 - **Copy for coding agent.** Copies an instruction for your coding agent: read
   the issue through the MCP server, fix it and its sub-issues, open a pull
-  request that fixes the GitHub issue, and move it to **Waiting on release**.
+  request that fixes the GitHub issue, move it to the column after Working
+  (**Testing** on a new board) and leave a comment saying what changed. An
+  open issue that sits before the Working column moves into it as you copy.
+- **Comments and History.** Write a comment under the issue; `#ACME-12` in it
+  links that issue, and you can comment as one of your people. History lists
+  the comments and every change (moved, assigned, renamed, combined, merged,
+  sent to GitHub) newest first, with who made it: a person, GitHub, HelpWell
+  or the coding agent.
+- **Ignore issue.** Closes an issue without a fix, in bulk too. The Ignored
+  column is added the first time you ignore something.
 - **Merge duplicates.** Merging moves the occurrences, people and
   conversations into one issue, and the merged key still opens it.
 - **From a conversation.** A conversation's side panel has **Create issue**,
   filled in from what the customer said, and a field to add it to an issue
   that exists by its ID.
 - **The board.** Switch to **Board** to drag cards between statuses. It fills
-  the window, and each column is tinted by its status color. Whoever can
-  change settings shapes the columns right there: click a name to rename it,
-  click its dot to recolor it, drag a column by its header to move it, and use
-  its three-dot menu to move, count it as open or closed, or delete it (its
-  issues move to the first status of the same kind). **Add column** adds one
-  at the end of the open columns.
+  the window, each column is tinted by its status color, and each column
+  scrolls on its own. The round check on a card completes it (it moves to the
+  **Completed** column, at the top) and, checked again, reopens it. Whoever
+  can change settings shapes the columns right there: click a name to rename
+  it, click its dot to pick one of twelve colors, drag a column by its header
+  to move it, and use its three-dot menu to move it, delete it (its issues
+  move to the first status of the same kind), or **Mark as Completed** or
+  **Mark as Working**. Each mark belongs to one column at a time.
+  **Add column** adds one at the end of the open columns. A new issue lands
+  in its column (or row) instead of opening.
 
-<img src="../readme/issues-board.webp" alt="The Issues board: cards in To review, Planned, In progress and Waiting on release columns" width="100%">
+<img src="../readme/issues-board.webp" alt="The Issues board: cards in To review, Planned, In progress (Working), Testing and Closed (Completed) columns" width="100%">
 
 ### Statuses and the roadmap
 
-The statuses are yours to rename, recolour, reorder, add to and remove. Each is
-open or closed, can move a linked card on an **internal** roadmap to a stage,
-and names the matching status on a GitHub project. Public roadmaps never show
-issues.
+A new install starts with To review, Planned, In progress (the Working
+column), Testing and Closed (the Completed column). The statuses are yours to
+rename, recolour, reorder, add to and remove. Each is open or closed, can move
+a linked card on an **internal** roadmap to a stage, and names the matching
+status on a GitHub project. Public roadmaps never show issues.
 
 ### People
 
@@ -113,10 +135,11 @@ because GitHub did.
 
 ### From your coding agent
 
-The MCP server has `list_issues`, `read_issue`, `create_issue` and
-`update_issue`, so an agent can pick the issue that reaches the most people,
-read its stack, fix it, and move it to **Waiting on release**. Contacts are
-never included.
+The MCP server has `list_issues`, `read_issue`, `create_issue`,
+`update_issue` and `comment_issue`, so an agent can pick the issue that reaches
+the most people, read its stack and the team's comments, fix it, move it to
+**Testing**, and say what it changed. Its changes show as the coding agent in
+History. Contacts are never included.
 
 ### Turning it off
 
