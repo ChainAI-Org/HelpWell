@@ -45,6 +45,7 @@ import { PUBLISH_ALL_JS } from './publish-all.js';
 import {
   CHANGELOG_PREVIEW_JS,
   HOME_BLOCKS_JS,
+  TAB_ORDER_JS,
   THEME_PICKER_JS,
   WIDGET_CHECKS_JS,
   WIDGET_STAGES_JS,
@@ -68,6 +69,7 @@ const SOURCES = {
   'playbook-preview': PLAYBOOK_PREVIEW_JS,
   'widget-checks': WIDGET_CHECKS_JS,
   'home-blocks': HOME_BLOCKS_JS,
+  'tab-order': TAB_ORDER_JS,
   'widget-stages': WIDGET_STAGES_JS,
   'theme-picker': THEME_PICKER_JS,
   'help-center-draft': HELP_CENTER_DRAFT_JS,

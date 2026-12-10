@@ -30,6 +30,19 @@ const TABS = [
   { key: 'roadmap', label: 'Roadmap', icon: 'roadmap' },
 ] as const;
 
+/**
+ * The tabs in the order the team dragged them into, each once; any the saved
+ * order leaves out keep their built-in place after it.
+ */
+export function orderTabs(order: readonly string[] | undefined): (typeof TABS)[number][] {
+  const listed: (typeof TABS)[number][] = [];
+  for (const key of order ?? []) {
+    const tab = TABS.find((t) => t.key === key);
+    if (tab && !listed.includes(tab)) listed.push(tab);
+  }
+  return [...listed, ...TABS.filter((tab) => !listed.includes(tab))];
+}
+
 /** The body's id: every tab points at it, and it points back at the selected tab. */
 const TABPANEL_ID = 'hw-tabpanel';
 const tabId = (key: string) => `hw-tab-${key}`;
@@ -256,7 +269,7 @@ function tabBar(context: ViewContext): HTMLElement | null {
   const config = context.state.config;
   if (!config) return null;
 
-  const enabled = TABS.filter((tab) => {
+  const enabled = orderTabs(config.widget.tabOrder).filter((tab) => {
     if (!config.widget.tabs[tab.key]) return false;
     // A tab with nothing published behind it is not drawn.
     if (tab.key === 'updates' && !hasUpdates(config)) return false;

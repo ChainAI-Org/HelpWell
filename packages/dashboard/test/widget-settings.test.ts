@@ -306,6 +306,22 @@ describe('the widget tab', () => {
     expect(page).not.toContain('Follow the visitor');
   });
 
+  it('lists the tabs in their saved order, each with a drag handle', async () => {
+    const store = new SettingsStore(db);
+    await store.update({ widget: { tabOrder: ['roadmap', 'home'] } });
+    try {
+      const page = await widgetTab();
+      expect(at(page, 'data-tab-key="roadmap"')).toBeLessThan(at(page, 'data-tab-key="home"'));
+      expect(at(page, 'data-tab-key="home"')).toBeLessThan(at(page, 'data-tab-key="messages"'));
+      expect(page).toContain('aria-label="Move Roadmap"');
+      expect(page).toContain('_assets/tab-order.');
+    } finally {
+      await store.update({
+        widget: { tabOrder: ['home', 'messages', 'help', 'updates', 'roadmap'] },
+      });
+    }
+  });
+
   it('keeps every control it had', async () => {
     const page = await widgetTab();
     for (const patch of [
@@ -327,6 +343,7 @@ describe('the widget tab', () => {
       'widget.tabs.help',
       'widget.tabs.updates',
       'widget.tabs.roadmap',
+      'widget.tabOrder',
       'widget.home.blocks',
       'widget.preChat.requireWorkEmail',
       'widget.displayRules.include',

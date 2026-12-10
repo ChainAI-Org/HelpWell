@@ -27,14 +27,17 @@ export {
   type IssueProject,
   type IssueSettings,
   mergeSettings,
+  orderedTabs,
   type PreChatSettings,
   parseSettings,
   type Settings,
   type SpendCaps,
   type StatusLevel,
   settingsSchema,
+  WIDGET_TAB_KEYS,
   type WidgetSettings,
   type WidgetStatusSettings,
+  type WidgetTabKey,
 } from './settings/schema.js';
 export { SettingsStore } from './settings/store.js';
 export { publicSupportEmail, supportAddress } from './settings/support-email.js';

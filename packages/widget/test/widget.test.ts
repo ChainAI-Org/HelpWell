@@ -367,6 +367,20 @@ describe('tabs', () => {
     ]);
   });
 
+  it('draws the tabs in the order the team dragged them into', async () => {
+    widget.destroy();
+    await mount({ config: { widget: { tabOrder: ['help', 'home', 'help', 'nope'] } } as never });
+    widget.open();
+    await flush();
+    expect($$('.tab').map((t) => t.textContent)).toEqual([
+      'Help',
+      'Home',
+      'Messages',
+      'Updates',
+      'Roadmap',
+    ]);
+  });
+
   it('hides a tab the customer switched off', async () => {
     widget.destroy();
     await mount({ config: { widget: { tabs: { roadmap: false } } } as never });

@@ -307,6 +307,8 @@ export interface WidgetConfig {
     offset: { x: number; y: number };
     zIndex: number;
     tabs: { home: boolean; messages: boolean; help: boolean; updates: boolean; roadmap: boolean };
+    /** The tab bar's order, left to right. Absent from an older server: the built-in order. */
+    tabOrder?: string[];
     appearance: {
       theme: 'light' | 'dark' | 'system';
       /** A hex colour. Anything else falls back to the brand purple. */

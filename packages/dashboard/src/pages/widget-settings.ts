@@ -16,7 +16,13 @@
  * control. The code is client/widget-settings.ts, served as a file.
  */
 
-import type { HomeBlock, HomePageVersion, Settings } from '@helpwell/core/settings';
+import {
+  type HomeBlock,
+  type HomePageVersion,
+  orderedTabs,
+  type Settings,
+  type WidgetTabKey,
+} from '@helpwell/core/settings';
 import {
   HEADER_PATTERNS,
   headerPatternFill,
@@ -496,16 +502,59 @@ function homeStage(context: DashboardContext, settings: Settings, catalog: Widge
     ),
     subCard(
       'Tabs',
-      'Which tabs the widget shows.',
-      html`<div class="wg-tabs">
-    ${toggle('Home', 'Search, the open conversation, your blocks.', widget.tabs.home, 'widget.tabs.home')}
-    ${toggle('Messages', 'Every conversation this visitor has had.', widget.tabs.messages, 'widget.tabs.messages')}
-    ${toggle('Help', 'Your help center, inside the widget.', widget.tabs.help, 'widget.tabs.help')}
-    ${toggle('Updates', tabHint(context, 'Your changelog.', 'changelog', catalog.published?.changelog), widget.tabs.updates, 'widget.tabs.updates')}
-    ${toggle('Roadmap', tabHint(context, 'Your public roadmap, with voting.', 'roadmap', catalog.published?.roadmap), widget.tabs.roadmap, 'widget.tabs.roadmap')}
-  </div>`,
+      'Which tabs the widget shows, and in what order. Drag a tab to move it.',
+      tabsEditor(context, settings, catalog),
     ),
   );
+}
+
+/**
+ * The Tabs card: one row per tab, in the widget's order, each with its switch
+ * and a handle. Dragging a row (or a handle's arrow keys) moves it, the other
+ * rows glide out of its way, and the new order saves through the hidden
+ * `widget.tabOrder` input like any other control (client/settings.ts).
+ */
+function tabsEditor(
+  context: DashboardContext,
+  settings: Settings,
+  catalog: WidgetCatalog,
+): RawHtml {
+  const widget = settings.widget;
+  const rows: Record<WidgetTabKey, { title: string; hint: string | RawHtml }> = {
+    home: { title: 'Home', hint: 'Search, the open conversation, your blocks.' },
+    messages: { title: 'Messages', hint: 'Every conversation this visitor has had.' },
+    help: { title: 'Help', hint: 'Your help center, inside the widget.' },
+    updates: {
+      title: 'Updates',
+      hint: tabHint(context, 'Your changelog.', 'changelog', catalog.published?.changelog),
+    },
+    roadmap: {
+      title: 'Roadmap',
+      hint: tabHint(
+        context,
+        'Your public roadmap, with voting.',
+        'roadmap',
+        catalog.published?.roadmap,
+      ),
+    },
+  };
+  const order = orderedTabs(widget.tabOrder);
+  return html`<div class="wg-tabs" data-tab-order>
+  <input type="hidden" value="${JSON.stringify(order)}" data-patch="widget.tabOrder" data-patch-type="json" data-tab-order-store>
+  <ol class="wg-tabs__list" data-tab-order-list>
+    ${join(
+      order.map(
+        (key) => html`<li class="wg-tab-row" data-tab-key="${key}">
+      <button type="button" class="wg-tab-row__handle" data-tab-handle aria-label="Move ${rows[key].title}" aria-describedby="wg-tab-order-help">${raw(icon('drag', 16))}</button>
+      ${toggle(rows[key].title, rows[key].hint, widget.tabs[key], `widget.tabs.${key}`)}
+    </li>`,
+      ),
+    )}
+  </ol>
+  <p id="wg-tab-order-help" class="db-sr-only">Drag to reorder, or press the up and down arrow keys.</p>
+  <p class="db-sr-only" aria-live="polite" data-tab-order-status></p>
+</div>
+${clientScript(context, 'tab-order')}`;
 }
 
 /**

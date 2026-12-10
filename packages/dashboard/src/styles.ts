@@ -861,7 +861,20 @@ a.db-cite:hover { background: var(--hw-accent-soft); }
 .wg-ideas strong { color: var(--hw-ink); }
 .wg-ideas__icon { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--hw-accent-soft); color: var(--hw-accent); }
 .wg-ideas__icon svg { width: 16px; height: 16px; }
-.wg-tabs .db-switch { padding: 9px 0; }
+.wg-tabs .db-switch { padding: 9px 0; flex: 1; min-width: 0; align-items: center; }
+.wg-tabs .db-switch input { margin-top: 0; }
+.wg-tabs__list { list-style: none; margin: 0; padding: 0; position: relative; }
+.wg-tab-row { display: flex; align-items: center; gap: 6px; position: relative; border-radius: 12px; background: var(--hw-surface); transition: transform ${duration.composerSettle}ms ${easing.out}, box-shadow ${duration.composerSettle}ms ${easing.out}; }
+.wg-tab-row + .wg-tab-row { border-top: 1px solid var(--hw-line); }
+.wg-tab-row__handle { flex: none; display: grid; place-items: center; width: 28px; height: 36px; margin-left: -6px; border: 0; border-radius: 8px; background: none; color: var(--hw-muted); cursor: grab; touch-action: none; transition: color ${duration.menuClose}ms ${easing.out}, background ${duration.menuClose}ms ${easing.out}; }
+.wg-tab-row__handle:hover { color: var(--hw-ink); background: var(--hw-control); }
+.wg-tab-row__handle:focus-visible { outline: 2px solid var(--hw-accent); outline-offset: 1px; }
+.wg-tabs--sorting { cursor: grabbing; user-select: none; }
+.wg-tabs--sorting .wg-tab-row__handle { cursor: grabbing; }
+.wg-tab-row.is-dragging { z-index: 2; transition: box-shadow ${duration.composerSettle}ms ${easing.out}; box-shadow: 0 1px 2px rgba(20,16,40,.06), 0 12px 28px -8px rgba(60,30,140,.28); border-top-color: transparent; }
+.wg-tab-row.is-dragging + .wg-tab-row { border-top-color: transparent; }
+.wg-tab-row.is-lifted { box-shadow: 0 0 0 2px var(--hw-accent-soft), 0 10px 24px -10px rgba(60,30,140,.25); }
+@media (prefers-reduced-motion: reduce) { .wg-tab-row, .wg-tab-row.is-dragging { transition: none; } }
 .wg-advanced { padding: 0; }
 .wg-advanced > summary { display: flex; align-items: center; gap: 10px; padding: 16px 20px; cursor: pointer; list-style: none; border-radius: inherit; transition: background ${duration.menuClose}ms ${easing.out}; }
 .wg-advanced > summary::-webkit-details-marker { display: none; }

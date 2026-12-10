@@ -830,3 +830,149 @@ export const CHANGELOG_PREVIEW_JS = `
   });
 })();
 `;
+
+/**
+ * Settings → Widget → Tabs: drag a tab's row by its handle to move it. The row
+ * follows the pointer (mouse, pen or touch) and the others glide out of its
+ * way; on release it settles into its new place and the order saves through
+ * the hidden widget.tabOrder input. The handle's up and down arrow keys move a
+ * row one place at a time, with the same glide, and say where it went.
+ */
+export const TAB_ORDER_JS = `
+(function () {
+  document.querySelectorAll('[data-tab-order]').forEach(function (root) {
+    if (root.getAttribute('data-tab-order-ready')) return;
+    root.setAttribute('data-tab-order-ready', '1');
+    var list = root.querySelector('[data-tab-order-list]');
+    var store = root.querySelector('[data-tab-order-store]');
+    var status = root.querySelector('[data-tab-order-status]');
+    if (!list || !store) return;
+    var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    function rows() { return Array.prototype.slice.call(list.querySelectorAll('.wg-tab-row')); }
+    function title(row) {
+      var t = row.querySelector('.db-switch__title');
+      return t ? t.firstChild.textContent.trim() : row.getAttribute('data-tab-key');
+    }
+    function save() {
+      var order = rows().map(function (row) { return row.getAttribute('data-tab-key'); });
+      if (store.value === JSON.stringify(order)) return;
+      store.value = JSON.stringify(order);
+      store.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    // FLIP: note where every row is, change the DOM, then glide each from old to new.
+    function glide(change) {
+      var before = new Map();
+      rows().forEach(function (row) { before.set(row, row.getBoundingClientRect().top); });
+      change();
+      if (still) return;
+      rows().forEach(function (row) {
+        var dy = before.get(row) - row.getBoundingClientRect().top;
+        if (!dy) return;
+        row.style.transition = 'none';
+        row.style.transform = 'translateY(' + dy + 'px)';
+        row.getBoundingClientRect();
+        row.style.transition = '';
+        row.style.transform = '';
+      });
+    }
+
+    var drag = null;
+    list.addEventListener('pointerdown', function (event) {
+      var handle = event.target.closest && event.target.closest('[data-tab-handle]');
+      if (!handle || event.button > 0) return;
+      var row = handle.closest('.wg-tab-row');
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      var all = rows();
+      drag = {
+        row: row,
+        handle: handle,
+        id: event.pointerId,
+        startY: event.clientY,
+        from: all.indexOf(row),
+        to: all.indexOf(row),
+        tops: all.map(function (r) { return r.offsetTop; }),
+        heights: all.map(function (r) { return r.offsetHeight; }),
+        all: all
+      };
+      root.classList.add('wg-tabs--sorting');
+      row.classList.add('is-dragging');
+    });
+    list.addEventListener('pointermove', function (event) {
+      if (!drag || event.pointerId !== drag.id) return;
+      var all = drag.all;
+      var min = drag.tops[0] - drag.tops[drag.from];
+      var last = all.length - 1;
+      var max = drag.tops[last] + drag.heights[last] - drag.heights[drag.from] - drag.tops[drag.from];
+      var dy = Math.max(min, Math.min(max, event.clientY - drag.startY));
+      drag.row.style.transform = 'translateY(' + dy + 'px) scale(1.01)';
+      // Where its middle is now decides its new place.
+      var middle = drag.tops[drag.from] + dy + drag.heights[drag.from] / 2;
+      var to = 0;
+      for (var i = 0; i < all.length; i++) {
+        if (i === drag.from) continue;
+        if (middle > drag.tops[i] + drag.heights[i] / 2) to = i < drag.from ? i + 1 : i;
+      }
+      if (middle < drag.tops[0] + drag.heights[0] / 2) to = 0;
+      drag.to = to;
+      var size = drag.heights[drag.from];
+      all.forEach(function (r, i) {
+        if (r === drag.row) return;
+        var shift = 0;
+        if (drag.from < to && i > drag.from && i <= to) shift = -size;
+        if (drag.from > to && i >= to && i < drag.from) shift = size;
+        r.style.transform = shift ? 'translateY(' + shift + 'px)' : '';
+      });
+    });
+    function drop(event) {
+      if (!drag || event.pointerId !== drag.id) return;
+      var d = drag;
+      drag = null;
+      root.classList.remove('wg-tabs--sorting');
+      if (d.handle.hasPointerCapture && d.handle.hasPointerCapture(d.id)) d.handle.releasePointerCapture(d.id);
+      // Settle: the row's current spot is its glide's start, the new place its end.
+      var shown = d.row.getBoundingClientRect().top;
+      d.all.forEach(function (r) { r.style.transition = 'none'; r.style.transform = ''; });
+      if (d.to !== d.from) {
+        var rest = d.all.filter(function (r) { return r !== d.row; });
+        list.insertBefore(d.row, rest[d.to] || null);
+      }
+      var landed = d.row.getBoundingClientRect().top;
+      d.row.style.transform = still ? '' : 'translateY(' + (shown - landed) + 'px)';
+      d.row.getBoundingClientRect();
+      d.all.forEach(function (r) { r.style.transition = ''; });
+      d.row.classList.remove('is-dragging');
+      d.row.style.transform = '';
+      if (d.to !== d.from) {
+        announce(d.row);
+        save();
+      }
+    }
+    list.addEventListener('pointerup', drop);
+    list.addEventListener('pointercancel', drop);
+
+    function announce(row) {
+      if (!status) return;
+      var all = rows();
+      status.textContent = title(row) + ', position ' + (all.indexOf(row) + 1) + ' of ' + all.length + '.';
+    }
+    list.addEventListener('keydown', function (event) {
+      var handle = event.target.closest && event.target.closest('[data-tab-handle]');
+      if (!handle || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+      event.preventDefault();
+      var row = handle.closest('.wg-tab-row');
+      var sibling = event.key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling;
+      if (!sibling) return;
+      glide(function () {
+        list.insertBefore(row, event.key === 'ArrowUp' ? sibling : sibling.nextElementSibling);
+      });
+      handle.focus();
+      row.classList.add('is-lifted');
+      clearTimeout(row._lift);
+      row._lift = setTimeout(function () { row.classList.remove('is-lifted'); }, 600);
+      announce(row);
+      save();
+    });
+  });
+})();
+`;

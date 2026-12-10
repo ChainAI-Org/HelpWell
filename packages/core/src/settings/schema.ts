@@ -290,6 +290,27 @@ export const widgetTabs = z.object({
   roadmap: z.boolean().default(true),
 });
 
+/** The widget's tabs, in their built-in order. */
+export const WIDGET_TAB_KEYS = ['home', 'messages', 'help', 'updates', 'roadmap'] as const;
+export type WidgetTabKey = (typeof WIDGET_TAB_KEYS)[number];
+
+/**
+ * The order the widget's tab bar shows its tabs in, left to right. A tab left
+ * out keeps its built-in place after the listed ones (see `orderedTabs`).
+ */
+export const widgetTabOrder = z
+  .array(z.enum(WIDGET_TAB_KEYS))
+  .max(5)
+  .default([...WIDGET_TAB_KEYS]);
+
+/** Every tab once, in the saved order, then any the order leaves out in their built-in order. */
+export function orderedTabs(order: readonly string[] | undefined): WidgetTabKey[] {
+  const known = new Set<string>(WIDGET_TAB_KEYS);
+  const listed = (order ?? []).filter((key): key is WidgetTabKey => known.has(key));
+  const unique = [...new Set(listed)];
+  return [...unique, ...WIDGET_TAB_KEYS.filter((key) => !unique.includes(key))];
+}
+
 /** A link on the Home tab. `icon` is one of the widget's icon names, e.g. `article`. */
 export const homeLink = z.object({
   label: z.string().min(1),
@@ -524,6 +545,8 @@ export const widgetSettings = z.object({
   /** The Home screen's own greeting; unset keeps the built-in words. */
   greeting: widgetGreeting.default({}),
   tabs: widgetTabs.default({}),
+  /** The tab bar's order, dragged into place in Settings → Widget → Tabs. */
+  tabOrder: widgetTabOrder,
   appearance: widgetAppearance.default({}),
   displayRules: displayRules.default({}),
   preChat: preChatSettings.default({}),
