@@ -1,6 +1,6 @@
 {
   "name": "@helpwell/playground",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "description": "Ridgeline: a fake SaaS product with HelpWell installed end to end.",
   "private": true,
   "type": "module",

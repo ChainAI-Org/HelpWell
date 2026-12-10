@@ -38,7 +38,7 @@ import { runAsJson, writeJson } from './json.js';
 import { NotInstalledError } from './project.js';
 import { banner, detail, fail, heading, isVerbose, say, setVerbose, style, table } from './ui.js';
 
-export const VERSION = '0.3.6';
+export const VERSION = '0.3.7';
 
 /** What `--verbose` adds, in the words the help screens use. */
 const VERBOSE_SHOWS =
