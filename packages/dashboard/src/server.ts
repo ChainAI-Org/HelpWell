@@ -92,6 +92,7 @@ import {
   renderDashboard,
 } from './layout.js';
 import { hasModelKey, type ModelConfig, secretStatus } from './model.js';
+import { changelogBodyPreview, changelogPreviewLook } from './pages/changelog-entry-preview.js';
 import { contactsPost, contactsView } from './pages/contacts.js';
 import {
   type ConversationsQuery,
@@ -424,6 +425,9 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
       if (section === 'issues') {
         return issuesPost(config, store, context, segments.slice(1), request, settings);
       }
+      if (section === 'changelog' && segments[1] === '_preview') {
+        return changelogBodyPreview(request);
+      }
       if (section === 'webhooks') {
         return webhooksPagePost(
           config.db,
@@ -473,9 +477,9 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
         return gapsScreen(config.db, context, url);
 
       case 'changelog':
-        if (segments[1] === 'new') return changelogNewScreen(context);
+        if (segments[1] === 'new') return changelogNewScreen(context, settings);
         return segments[1]
-          ? changelogEditScreen(config.db, context, segments[1])
+          ? changelogEditScreen(config.db, context, segments[1], settings)
           : changelogScreen(config.db, context, url);
 
       case 'roadmap':
@@ -659,25 +663,35 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
     );
   }
 
-  function changelogNewScreen(context: DashboardContext) {
+  function changelogNewScreen(context: DashboardContext, settings: Settings) {
     return page(
       context,
       'changelog',
       { title: 'New entry' },
-      changelogEditorPage(context, {
-        id: null,
-        version: null,
-        title: '',
-        summary: null,
-        body: '',
-        tags: [],
-        status: 'draft',
-        publishedAt: null,
-      }),
+      changelogEditorPage(
+        context,
+        {
+          id: null,
+          version: null,
+          title: '',
+          summary: null,
+          body: '',
+          tags: [],
+          status: 'draft',
+          publishedAt: null,
+        },
+        {},
+        changelogPreviewLook(settings, null, context),
+      ),
     );
   }
 
-  async function changelogEditScreen(db: Db, context: DashboardContext, id: string) {
+  async function changelogEditScreen(
+    db: Db,
+    context: DashboardContext,
+    id: string,
+    settings: Settings,
+  ) {
     const entry = await getChangelogEntry(db, id, { includeUnpublished: true });
     if (!entry) return page(context, 'changelog', { title: 'Entry' }, notFoundBody(context), 404);
     return page(
@@ -687,7 +701,12 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
         title: entry.title,
         actions: button('All entries', { href: `${context.basePath}/changelog`, glyph: 'back' }),
       },
-      changelogEditorPage(context, entry),
+      changelogEditorPage(
+        context,
+        entry,
+        {},
+        changelogPreviewLook(settings, entry.publishedAt, context),
+      ),
     );
   }
 
@@ -994,7 +1013,12 @@ async function handlePost(
           context,
           'changelog',
           { title: id ? 'Edit entry' : 'New entry' },
-          changelogEditorPage(context, { id, publishedAt: null, status, ...draft }, errors),
+          changelogEditorPage(
+            context,
+            { id, publishedAt: null, status, ...draft },
+            errors,
+            changelogPreviewLook(await store.get(), null, context),
+          ),
         ),
         { status: 400, headers: { 'content-type': 'text/html; charset=utf-8' } },
       );

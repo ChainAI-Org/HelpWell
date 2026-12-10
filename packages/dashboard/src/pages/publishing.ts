@@ -6,6 +6,7 @@
 import type { RoadmapVisibility } from '@helpwell/core/db';
 import type { ChangelogPage, RoadmapBoard, RoadmapSummary } from '@helpwell/core/repos';
 import { html, icon, join, type RawHtml, raw } from '@helpwell/ui';
+import { clientScript } from '../client/index.js';
 import {
   button,
   card,
@@ -19,6 +20,7 @@ import {
 } from '../components.js';
 import { byMode, managedContent } from '../content-mode.js';
 import { can, type DashboardContext } from '../layout.js';
+import { type ChangelogPreviewLook, changelogPreviewDialog } from './changelog-entry-preview.js';
 
 /* ------------------------------------------------------------ changelog */
 
@@ -110,14 +112,34 @@ export function changelogEditorPage(
   context: DashboardContext,
   draft: ChangelogDraft,
   errors: Record<string, string> = {},
+  look?: ChangelogPreviewLook,
 ): RawHtml {
   const base = `${context.basePath}/changelog`;
   const action = draft.id ? `${base}/${encodeURIComponent(draft.id)}` : `${base}/new`;
+  const preview: ChangelogPreviewLook = look ?? {
+    productName: 'Your product',
+    siteAccent: '#7A3BEB',
+    widgetAccent: '#7A3BEB',
+    groupBy: 'version',
+    dateLabel: formatDate(draft.publishedAt ?? new Date(), context),
+  };
+
+  // Delete posts its own form, drawn outside the editor's (forms cannot nest); its button sits
+  // in the Danger card and names that form.
+  const danger = draft.id
+    ? html`<div class="cl-danger">${card(
+        'Danger',
+        'Deleting removes it from the public page and the widget immediately.',
+        html`<div class="cl-danger__row">
+          <button class="db-btn db-btn--danger" type="submit" form="cl-delete">${raw(icon('trash', 15))}<span>Delete entry</span></button>
+        </div>`,
+      )}</div>`
+    : null;
 
   return html`
-<form method="post" action="${action}" data-protect-draft ${Object.keys(errors).length ? raw('data-helpwell-dirty') : null}>
-<div class="db-split">
-  <aside>
+<form method="post" action="${action}" id="db-changelog" data-preview="${base}/_preview" data-protect-draft ${Object.keys(errors).length ? raw('data-helpwell-dirty') : null}>
+<div class="db-split cl-split">
+  <aside class="cl-about">
     ${card(
       'About this entry',
       null,
@@ -144,20 +166,15 @@ export function changelogEditorPage(
       draft.publishedAt
         ? html`<p class="db-field__hint">Published ${formatDate(draft.publishedAt, context)}. Editing will not move that date.</p>`
         : null,
-      html`<div style="margin-top:16px;display:flex;gap:8px">
+      html`<div class="cl-actions">
         ${button('Save', { tone: 'primary', glyph: 'check' })}
+        <button class="db-btn" type="button" data-clv-open hidden>${raw(icon('eye', 15))}<span>Preview</span></button>
         ${button('Cancel', { href: base })}
       </div>`,
     )}
-
-    ${
-      draft.id
-        ? card('Danger', 'Deleting removes it from the public page and the widget immediately.')
-        : null
-    }
   </aside>
 
-  ${card(
+  <div class="cl-main">${card(
     null,
     null,
     field(
@@ -171,18 +188,33 @@ export function changelogEditorPage(
       textInput('summary', draft.summary ?? '', { placeholder: 'One line, shown in the feed.' }),
     ),
     field('Body', textArea('body', draft.body, { rows: 18, code: true }), 'Markdown.'),
-  )}
+  )}</div>
+
+  ${danger}
 </div>
 </form>
 
 ${
   draft.id
-    ? html`<form method="post" action="${action}" data-confirm="Delete this entry? It disappears from the public changelog straight away." style="margin-top:14px">
+    ? html`<form method="post" action="${action}" id="cl-delete" data-confirm="Delete this entry? It disappears from the public changelog straight away." hidden>
   <input type="hidden" name="action" value="delete">
-  ${button('Delete entry', { tone: 'danger', glyph: 'trash' })}
 </form>`
     : null
-}`;
+}
+${changelogPreviewDialog(preview)}
+${raw(`<style>
+.cl-actions { margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap; }
+.cl-actions [hidden] { display: none; }
+.cl-danger .db-card__hint { margin-bottom: 14px; }
+.cl-danger__row { display: flex; }
+@media (min-width: 1100px) {
+  .cl-split { grid-template-rows: auto 1fr; align-items: start; }
+  .cl-about { grid-column: 1; grid-row: 1; }
+  .cl-main { grid-column: 2; grid-row: 1 / span 2; }
+  .cl-danger { grid-column: 1; grid-row: 2; }
+}
+</style>`)}
+${clientScript(context, 'changelog-entry')}`;
 }
 
 /* -------------------------------------------------------------- roadmap */

@@ -580,6 +580,28 @@ describe('changelog', () => {
     expect(list).toContain('Published');
 
     const id = location.split('/').pop() as string;
+    const editor = await body(`/changelog/${id}`);
+    // Delete sits in the Danger card and posts its own form, which asks first.
+    const danger = editor.slice(editor.indexOf('class="cl-danger"'));
+    expect(danger).toContain('form="cl-delete"');
+    expect(danger.indexOf('Delete entry')).toBeLessThan(danger.indexOf('</section>'));
+    expect(editor).toMatch(/<form[^>]*id="cl-delete"[^>]*data-confirm=/);
+    // Preview: the window, the button the script shows, and the body as readers get it.
+    expect(editor).toContain('id="cl-preview"');
+    expect(editor).toContain('data-clv-open hidden');
+    expect(editor).toContain(`data-preview="${BASE}/changelog/_preview"`);
+    const preview = await dashboard(
+      new Request(`${ORIGIN}${BASE}/changelog/_preview`, {
+        method: 'POST',
+        headers: { 'x-admin': 'yes', 'content-type': 'application/json' },
+        body: JSON.stringify({ markdown: '## Why\n\nIt **streams** now.' }),
+      }),
+    );
+    expect(preview.status).toBe(200);
+    const rendered = ((await preview.json()) as { html: string }).html;
+    expect(rendered).toContain('<strong>streams</strong>');
+    expect(rendered).toContain('Why</h2>');
+
     const deleted = await post(`/changelog/${id}`, { action: 'delete' });
     expect(deleted.status).toBe(303);
     expect(await body('/changelog')).toContain('No entries yet');

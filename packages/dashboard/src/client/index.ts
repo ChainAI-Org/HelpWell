@@ -28,6 +28,7 @@ import { createHash } from 'node:crypto';
 import { escapeHtml, imageEditorClientScript, type RawHtml, raw } from '@helpwell/ui';
 import { ARTICLE_IMAGES_JS } from './article-images.js';
 import { ARTICLE_TEMPLATES_JS } from './article-templates.js';
+import { CHANGELOG_ENTRY_JS } from './changelog-entry.js';
 import { EDITOR_KIT_JS, EDITOR_MARK_JS } from './editor-kit.js';
 import { ENGAGE_JS } from './engage.js';
 import { EVAL_RUN_JS } from './evals.js';
@@ -72,6 +73,7 @@ const SOURCES = {
   'greeting-fields': GREETING_FIELDS_JS,
   'preview-frame': PREVIEW_FRAME_JS,
   'changelog-preview': CHANGELOG_PREVIEW_JS,
+  'changelog-entry': CHANGELOG_ENTRY_JS,
   'publish-all': PUBLISH_ALL_JS,
   issues: ISSUES_JS,
 } as const;
