@@ -642,7 +642,13 @@ ${advancedCard(
         placeholder: 'https://example.com/favicon.png',
       }),
     )}
-  </div>`,
+  </div>
+  <div class="db-logo-tip" data-logo-tip hidden>
+    <span class="db-logo-tip__swatch" aria-hidden="true"><i></i><i></i></span>
+    <span class="db-logo-tip__copy"><strong>Your logo is white</strong><small data-logo-tip-text>On the light help center it would fade away.</small></span>
+    <button type="button" class="db-btn db-btn--primary" data-logo-fix>Use it for dark mode</button>
+  </div>
+  ${clientScript(context, 'logo-check')}`,
 )}
 
 ${advancedCard(

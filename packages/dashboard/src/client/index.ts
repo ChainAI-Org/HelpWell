@@ -37,6 +37,7 @@ import { GREETING_FIELDS_JS } from './greeting-fields.js';
 import { HELP_CENTER_DRAFT_JS } from './help-center-draft.js';
 import { ISSUES_JS } from './issues.js';
 import { KNOWLEDGE_IMPORT_JS } from './knowledge-import.js';
+import { LOGO_CHECK_JS } from './logo-check.js';
 import { MODEL_PICKER_JS } from './model-picker.js';
 import { PREVIEW_FRAME_JS } from './preview-frame.js';
 import { ARTICLE_PREVIEW_JS, PLAYBOOK_PREVIEW_JS } from './previews.js';
@@ -70,6 +71,7 @@ const SOURCES = {
   'widget-stages': WIDGET_STAGES_JS,
   'theme-picker': THEME_PICKER_JS,
   'help-center-draft': HELP_CENTER_DRAFT_JS,
+  'logo-check': LOGO_CHECK_JS,
   'greeting-fields': GREETING_FIELDS_JS,
   'preview-frame': PREVIEW_FRAME_JS,
   'changelog-preview': CHANGELOG_PREVIEW_JS,

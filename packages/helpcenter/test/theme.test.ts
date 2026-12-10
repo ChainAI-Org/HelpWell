@@ -172,6 +172,16 @@ describe('theme', () => {
     expect(await page('/help')).not.toContain('javascript:');
   });
 
+  it('shows a white logo given only for dark mode there, and the name on light pages', async () => {
+    await set({
+      helpCenter: { theme: { logoUrl: null, logoDarkUrl: 'https://acme.com/logo-white.png' } },
+    });
+    const html = await page('/help');
+    expect(html).toContain('<span class="hc-logo--light">Acme</span>');
+    expect(html).toContain('class="hc-logo--dark" src="https://acme.com/logo-white.png"');
+    await set({ helpCenter: { theme: { logoDarkUrl: null } } });
+  });
+
   it('sets the favicon, and never a script URL as one', async () => {
     await set({ helpCenter: { theme: { faviconUrl: 'https://acme.com/favicon.png' } } });
     expect(await page('/help')).toContain('<link rel="icon" href="https://acme.com/favicon.png">');

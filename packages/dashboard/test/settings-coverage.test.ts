@@ -138,6 +138,13 @@ afterAll(() => {
 });
 
 describe('settings coverage', () => {
+  it('offers the white logo suggestion under the help center logos, hidden until the logo is read', () => {
+    const page = [...pages.values()].find((html) => html.includes('helpCenter.theme.logoUrl'))!;
+    expect(page).toContain('data-logo-tip hidden');
+    expect(page).toContain('data-logo-fix');
+    expect(page).toMatch(/_assets\/logo-check\.[0-9a-f]{12}\.js/);
+  });
+
   it('finds the settings schema has the leaves it should', () => {
     // A sanity check on the walker itself, so a broken walk cannot pass vacuously.
     expect(LEAVES.length).toBeGreaterThan(80);

@@ -260,12 +260,17 @@ function header(site: SiteContext, nav?: NavKey): RawHtml {
   // A customer's own logo when they have uploaded one, otherwise their name in
   // the help centre's own type. Never the HelpWell mark: this is their site.
   // With a dark-scheme logo too, both are drawn and the scheme shows one (styles.ts).
-  const dark = site.logoUrl && site.logoDarkUrl ? safeHref(site.logoDarkUrl) : '';
+  // A dark-scheme logo alone (a white logo, too pale for light pages) shows in
+  // the dark scheme, and the name in the light one.
+  const dark = site.logoDarkUrl ? safeHref(site.logoDarkUrl) : '';
+  const hasDark = Boolean(dark && dark !== '#');
   const brand = site.logoUrl
-    ? dark && dark !== '#'
+    ? hasDark
       ? html`<img class="hc-logo--light" src="${raw(safeHref(site.logoUrl))}" alt="${site.productName}"><img class="hc-logo--dark" src="${raw(dark)}" alt="${site.productName}">`
       : html`<img src="${raw(safeHref(site.logoUrl))}" alt="${site.productName}">`
-    : html`<span>${site.productName}</span>`;
+    : hasDark
+      ? html`<span class="hc-logo--light">${site.productName}</span><img class="hc-logo--dark" src="${raw(dark)}" alt="${site.productName}">`
+      : html`<span>${site.productName}</span>`;
 
   // The docs and developer layouts name what the site is and keep search in
   // the header, since their pages have no hero to hold it.
