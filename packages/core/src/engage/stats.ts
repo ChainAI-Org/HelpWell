@@ -187,3 +187,83 @@ export async function engagementResults(
   ]);
   return { stats, funnel, survey };
 }
+
+/** The counts on the results tab that open a list of the people behind them. */
+export const ENGAGEMENT_PEOPLE_STATES = ['seen', 'clicked', 'dismissed', 'completed'] as const;
+export type EngagementPeopleState = (typeof ENGAGEMENT_PEOPLE_STATES)[number];
+
+export interface EngagementPerson {
+  contactId: string;
+  name: string | null;
+  email: string | null;
+  avatarUrl: string | null;
+  /** When they last did it. */
+  at: Date;
+  times: number;
+}
+
+export interface EngagementPeople {
+  /** Contacts behind the count (matching the search, when there is one). */
+  total: number;
+  /** Browser sessions with no contact: counted, never listed. A search leaves them out. */
+  anonymous: number;
+  people: EngagementPerson[];
+  more: boolean;
+}
+
+/**
+ * Who is behind one of an engagement's counts: one row per contact, the most
+ * recent first, with how many times and when last. Impressions without a
+ * contact are only counted, by browser session.
+ */
+export async function engagementPeople(
+  db: Db,
+  engagementId: string,
+  state: EngagementPeopleState,
+  options: { since?: Date; search?: string; limit?: number; offset?: number } = {},
+): Promise<EngagementPeople> {
+  const limit = Math.max(1, Math.min(1000, options.limit ?? 50));
+  const offset = Math.max(0, Math.min(10_000, options.offset ?? 0));
+  const search = (options.search ?? '').trim().slice(0, 100);
+  const like = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const matches = search ? sql`AND (c.name ILIKE ${like} OR c.email ILIKE ${like})` : sql``;
+  const hits = sql`SELECT i.id, i.contact_id, i.session_id, i.created_at FROM helpwell.engage_impressions i
+    WHERE i.engagement_id = ${engagementId} AND i.state = ${state}
+    ${options.since ? sql`AND i.created_at >= ${options.since.toISOString()}::timestamptz` : sql``}`;
+  const [totals, found] = await Promise.all([
+    db.execute(sql`WITH hits AS (${hits})
+      SELECT count(DISTINCT c.id) AS total,
+        count(DISTINCT coalesce(h.session_id, h.id)) FILTER (WHERE c.id IS NULL) AS anonymous
+      FROM hits h LEFT JOIN helpwell.contacts c ON c.id = h.contact_id
+      WHERE c.id IS NULL OR (TRUE ${matches})`),
+    db.execute(sql`WITH hits AS (${hits})
+      SELECT c.id, c.name, c.email, c.avatar_url, max(h.created_at) AS at, count(*) AS times
+      FROM hits h JOIN helpwell.contacts c ON c.id = h.contact_id
+      WHERE TRUE ${matches}
+      GROUP BY c.id, c.name, c.email, c.avatar_url
+      ORDER BY max(h.created_at) DESC, c.id
+      LIMIT ${limit + 1} OFFSET ${offset}`),
+  ]);
+  const total = rowsOf<{ total: number | string; anonymous: number | string }>(totals)[0];
+  const rows = rowsOf<{
+    id: string;
+    name: string | null;
+    email: string | null;
+    avatar_url: string | null;
+    at: Date | string;
+    times: number | string;
+  }>(found);
+  return {
+    total: Number(total?.total ?? 0),
+    anonymous: search ? 0 : Number(total?.anonymous ?? 0),
+    people: rows.slice(0, limit).map((r) => ({
+      contactId: r.id,
+      name: r.name,
+      email: r.email,
+      avatarUrl: r.avatar_url,
+      at: new Date(r.at),
+      times: Number(r.times),
+    })),
+    more: rows.length > limit,
+  };
+}

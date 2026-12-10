@@ -688,6 +688,53 @@ describe('results', () => {
     expect(await csv.text()).toContain('s1,');
   });
 
+  it('opens who is behind a count: contacts listed, visits without one counted', async () => {
+    await seed({ id: 'hello', kind: 'modal', name: 'Hello' });
+    const ada = await createContact(db, {
+      source: 'identify',
+      identified: true,
+      name: 'Ada Lane',
+      email: 'ada@lumen.test',
+    });
+    const bo = await createContact(db, { source: 'widget', email: 'bo@lumen.test' });
+    await recordImpression(db, { engagementId: 'hello', contactId: ada, state: 'seen' });
+    await recordImpression(db, { engagementId: 'hello', contactId: ada, state: 'seen' });
+    await recordImpression(db, { engagementId: 'hello', contactId: bo, state: 'seen' });
+    await recordImpression(db, { engagementId: 'hello', contactId: ada, state: 'clicked' });
+    await recordImpression(db, {
+      engagementId: 'hello',
+      contactId: null,
+      state: 'seen',
+      sessionId: 'anon-1',
+    });
+
+    // Closed: a count above zero links to its list; a zero stays plain.
+    const closed = await page('/engage/hello/results');
+    expect(closed).toContain(`href="${BASE}/engage/hello/results?range=30d&who=seen"`);
+    expect(closed).not.toContain('who=dismissed');
+    expect(closed).not.toContain('<aside class="en-ppl');
+
+    const seen = await page('/engage/hello/results?who=seen');
+    expect(seen).toContain('class="en-ppl is-entering"');
+    expect(seen).toContain('Saw it · 2 people');
+    expect(seen).toContain(`href="${BASE}/contacts/${ada}"`);
+    expect(seen).toContain('2 times');
+    expect(seen).toContain('<strong>bo@lumen.test</strong>');
+    expect(seen).toContain('1 visit without a contact');
+    expect(seen).toContain('aria-current="true"');
+
+    const clicked = await page('/engage/hello/results?who=clicked');
+    expect(clicked).toContain('Clicked · 1 person');
+    expect(clicked).not.toContain(`/contacts/${bo}`);
+
+    // A search narrows the list, leaves out anonymous visits and does not slide in again.
+    const searched = await page('/engage/hello/results?who=seen&q=bo%40');
+    expect(searched).toContain('class="en-ppl"');
+    expect(searched).toContain('Saw it · 1 person');
+    expect(searched).not.toContain(`/contacts/${ada}`);
+    expect(searched).not.toContain('without a contact');
+  });
+
   it('shows where people leave a tour', async () => {
     await seed({ id: 'walk', kind: 'tour', steps: [{ target: '#a' }, { target: '#b' }] });
     await recordImpression(db, { engagementId: 'walk', contactId: null, state: 'seen', step: 1 });

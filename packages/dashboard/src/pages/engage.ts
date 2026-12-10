@@ -11,7 +11,7 @@
  *   GET  /engage                     the list (?kind, ?q, ?range)
  *   GET  /engage/new                 the gallery; ?template= opens the editor on one
  *   GET  /engage/:id                 the editor
- *   GET  /engage/:id/results         counts, tour drop-off, survey results (?range)
+ *   GET  /engage/:id/results         counts, tour drop-off, survey results (?range); ?who=seen|clicked|dismissed|completed opens who is behind a count (&q, &n)
  *   GET  /engage/:id/responses.csv   a survey's responses
  *   GET  /engage/_preview            the page inside the preview frame
  *   POST /engage/new, /engage/:id    save, or a structural edit (op=...), or
@@ -32,6 +32,7 @@ import {
   type EngageLimits,
   type Engagement,
   type EngagementKind,
+  engagementPeople,
   engagementResults,
   engagementStats,
   eventCounts,
@@ -59,7 +60,7 @@ import { applyOp, type Draft, draftFromForm, draftFromRaw, isEmptyDraft } from '
 import { editorPage, KIND_LOOK } from '../engage/editor.js';
 import { galleryPage, type ListQuery, listPage } from '../engage/list.js';
 import { previewPage } from '../engage/preview-page.js';
-import { rangeFrom, resultsPage, sinceFor } from '../engage/results.js';
+import { rangeFrom, resultsPage, sinceFor, whoFrom } from '../engage/results.js';
 import { engageScript } from '../engage/script.js';
 import { engageStyles } from '../engage/styles.js';
 import { summaries } from '../engage/summaries.js';
@@ -168,11 +169,17 @@ export async function engageScreen(
   if (second === 'results' && rest.length === 2) {
     const range = rangeFrom(url.searchParams.get('range'));
     const since = sinceFor(range);
-    const [results, sessions] = await Promise.all([
+    const who = whoFrom(url.searchParams.get('who'));
+    const q = (url.searchParams.get('q') ?? '').trim().slice(0, 100);
+    const n = Math.max(50, Math.min(1000, Number(url.searchParams.get('n')) || 50));
+    const [results, sessions, people] = await Promise.all([
       engagementResults(config.db, engagement, since),
       engagement.kind === 'survey'
         ? surveySessions(config.db, engagement.id, { from: since, limit: 50 })
         : Promise.resolve([]),
+      who
+        ? engagementPeople(config.db, engagement.id, who, { since, search: q, limit: n })
+        : Promise.resolve(null),
     ]);
     const name = engagement.name || engagement.id;
     return page(
@@ -181,7 +188,7 @@ export async function engageScreen(
         title: `${name}: results`,
         lead: topbar(context, engagement, { title: name, tab: 'results' }),
       },
-      html`${engageStyles()}${resultsPage(context, engagement, results, sessions, range)}`,
+      html`${engageStyles()}${resultsPage(context, engagement, results, sessions, range, who && people ? { who, q, n, data: people } : null)}`,
     );
   }
 

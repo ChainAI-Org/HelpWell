@@ -92,7 +92,12 @@ export {
 export { type EngageCodePromptOptions, engageCodePromptSpec } from './setup-prompts.js';
 export {
   convertsOnCompletion,
+  ENGAGEMENT_PEOPLE_STATES,
+  type EngagementPeople,
+  type EngagementPeopleState,
+  type EngagementPerson,
   type EngagementResults,
+  engagementPeople,
   engagementResults,
   statsFor,
   type TourStepStat,

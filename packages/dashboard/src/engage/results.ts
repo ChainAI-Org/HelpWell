@@ -6,19 +6,23 @@
 
 import type {
   Engagement,
+  EngagementPeople,
+  EngagementPeopleState,
   EngagementResults,
   QuestionResult,
   SurveyEngagement,
   SurveySession,
 } from '@helpwell/core/repos';
-import { html, join, type RawHtml } from '@helpwell/ui';
+import { html, icon, join, type RawHtml, raw } from '@helpwell/ui';
 import {
+  avatar,
   button,
   card,
   empty,
   formatDateTime,
   percent,
   rankedBars,
+  relativeTime,
   segment,
   stat,
 } from '../components.js';
@@ -42,15 +46,53 @@ const RANGE_LABELS: Record<Range, string> = {
   '90d': 'Last 90 days',
 };
 
+/** The people panel, when a count was pressed (`?who=`). */
+export interface PeopleView {
+  who: EngagementPeopleState;
+  q: string;
+  /** How many rows are asked for: "Show more" adds 50. */
+  n: number;
+  data: EngagementPeople;
+}
+
+/** Which count `?who=` names, or null for none (the panel is closed). */
+export function whoFrom(value: string | null): EngagementPeopleState | null {
+  return (['seen', 'clicked', 'dismissed', 'completed'] as const).find((w) => w === value) ?? null;
+}
+
+const WHO_WORDS: Record<EngagementPeopleState, { chip: string; heading: string }> = {
+  seen: { chip: 'Impressions', heading: 'Saw it' },
+  clicked: { chip: 'Clicks', heading: 'Clicked' },
+  dismissed: { chip: 'Dismissals', heading: 'Dismissed' },
+  completed: { chip: 'Completions', heading: 'Finished' },
+};
+
 export function resultsPage(
   context: DashboardContext,
   engagement: Engagement,
   results: EngagementResults,
   sessions: readonly SurveySession[],
   range: Range,
+  people: PeopleView | null = null,
 ): RawHtml {
   const base = `${context.basePath}/engage/${encodeURIComponent(engagement.id)}`;
   const s = results.stats;
+  const here = `${base}/results?range=${range}`;
+  const counts: Record<EngagementPeopleState, number> = {
+    seen: s.seen,
+    clicked: s.clicked,
+    dismissed: s.dismissed,
+    completed: s.completed,
+  };
+  /** A count above zero is a link that opens the people behind it. */
+  const count = (who: EngagementPeopleState) => {
+    const value = counts[who];
+    const inner = html`<p class="db-stat__label">${WHO_WORDS[who].chip}</p>
+  <p class="db-stat__value db-nums">${String(value)}</p>`;
+    if (!value) return html`<div class="db-stat">${inner}</div>`;
+    const on = people?.who === who;
+    return html`<a class="db-stat en-stat-open${on ? ' is-on' : ''}" href="${here}&who=${who}"${on ? raw(' aria-current="true"') : null}>${inner}<span class="en-stat-who">See who${raw(icon('chevron', 13))}</span></a>`;
+  };
   const goal = engagement.kind === 'tour' || engagement.kind === 'survey' ? 'finished' : 'clicked';
 
   // `.ek-editor` keeps the editor's page shell (the icon rail, the white top bar) on its Results tab.
@@ -65,10 +107,10 @@ export function resultsPage(
   )}
 </div>
 <div class="db-grid db-grid--4" style="margin-bottom:14px">
-  ${stat('Impressions', String(s.seen))}
-  ${stat('Clicks', String(s.clicked))}
-  ${stat('Dismissals', String(s.dismissed))}
-  ${stat('Completions', String(s.completed))}
+  ${count('seen')}
+  ${count('clicked')}
+  ${count('dismissed')}
+  ${count('completed')}
 </div>
 ${card(
   'Conversion',
@@ -78,7 +120,7 @@ ${card(
 )}
 ${results.funnel ? funnelCard(engagement, results.funnel) : null}
 ${results.survey ? surveyCards(context, engagement as SurveyEngagement, results, sessions, range) : null}
-</div>`;
+</div>${people ? peoplePanel(context, people, counts, here) : null}`;
 }
 
 function funnelCard(
@@ -211,4 +253,67 @@ function comments(q: QuestionResult): RawHtml | null {
         html`<li>${c.score === null ? null : html`<span class="db-pill db-pill--neutral">${c.score}</span> `}${c.text}</li>`,
     ),
   )}</ul>`;
+}
+
+/**
+ * Who is behind a count: a panel that slides in from the right, the most
+ * recent first, each name opening the contact. Browser sessions without a
+ * contact are only counted. Closing is a link back to the results.
+ */
+export function peoplePanel(
+  context: DashboardContext,
+  people: PeopleView,
+  counts: Record<EngagementPeopleState, number>,
+  here: string,
+): RawHtml {
+  const { data, who, q } = people;
+  const opened = `${here}&who=${who}`;
+  const total = `${data.total} ${data.total === 1 ? 'person' : 'people'}`;
+  const chips = (Object.keys(WHO_WORDS) as EngagementPeopleState[]).filter(
+    (w) => counts[w] > 0 || w === who,
+  );
+  const dates = { locale: context.locale, timeZone: context.timeZone };
+  const rows = data.people.map((p) => {
+    const name = p.name ?? p.email ?? 'Visitor';
+    return html`<li><a class="en-ppl__row" href="${context.basePath}/contacts/${encodeURIComponent(p.contactId)}">
+      ${avatar(p.name, p.email, p.contactId)}
+      <span class="en-ppl__who"><strong>${name}</strong>${p.name ? html`<small>${p.email ?? 'No email yet'}</small>` : null}</span>
+      <span class="en-ppl__when"><time datetime="${p.at.toISOString()}" title="${formatDateTime(p.at, dates)}">${relativeTime(p.at, dates)}</time>${p.times > 1 ? html`<span class="en-ppl__times">${String(p.times)} times</span>` : null}</span>
+    </a></li>`;
+  });
+  const anonymous = data.anonymous
+    ? html`<p class="en-ppl__anon"><span aria-hidden="true">${raw(icon('users', 14))}</span>${String(data.anonymous)} ${data.anonymous === 1 ? 'visit' : 'visits'} without a contact, so there is no one to name</p>`
+    : null;
+  const list = data.people.length
+    ? html`<ul class="en-ppl__rows">${join(rows)}</ul>${
+        data.more
+          ? html`<a class="en-ppl__more" href="${opened}&n=${people.n + 50}${q ? `&q=${encodeURIComponent(q)}` : ''}">Show more</a>`
+          : null
+      }`
+    : html`<p class="en-ppl__none">${q ? `Nobody here matches “${q}”.` : data.anonymous ? 'Only visits without a contact so far.' : 'Nobody in this range yet.'}</p>`;
+  // It slides in when it opens, not again for a search or "Show more".
+  const enter = !q && people.n <= 50;
+  return html`<aside class="en-ppl${enter ? ' is-entering' : ''}" aria-labelledby="en-ppl-title">
+  <div class="en-ppl__head">
+    <div><h2 id="en-ppl-title">${WHO_WORDS[who].heading} · ${total}</h2><p>Most recent first.</p></div>
+    <a class="en-ppl__close" href="${here}" aria-label="Close">${raw(icon('close', 16))}</a>
+  </div>
+  ${
+    chips.length > 1
+      ? html`<nav class="en-ppl__chips" aria-label="Which list">${join(
+          chips.map(
+            (w) =>
+              html`<a href="${here}&who=${w}"${w === who ? raw(' class="is-on" aria-current="true"') : null}>${WHO_WORDS[w].chip}<span>${String(counts[w])}</span></a>`,
+          ),
+        )}</nav>`
+      : null
+  }
+  <form class="en-ppl__search" method="get" role="search">
+    <input type="hidden" name="range" value="${here.split('range=')[1] ?? '30d'}">
+    <input type="hidden" name="who" value="${who}">
+    ${raw(icon('search', 15))}
+    <input type="search" name="q" value="${q}" placeholder="Search by name or email" aria-label="Search people">
+  </form>
+  <div class="en-ppl__list">${list}${anonymous}</div>
+</aside>`;
 }

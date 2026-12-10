@@ -145,5 +145,48 @@ ${triggerRules}
 .en-big { font-size: 30px; font-weight: 700; margin: 0; letter-spacing: -.02em; }
 .en-comments { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 .en-comments li { padding: 10px 12px; border-radius: 12px; background: var(--hw-inner); font-size: 13.5px; }
+/* Results: a count above zero opens who is behind it, in a panel that slides in from the right. */
+.en-stat-open { position: relative; display: block; color: inherit; text-decoration: none; transition: background .22s ease-in-out, box-shadow .22s ease-in-out; }
+.en-stat-open:hover { background: color-mix(in srgb, var(--hw-accent) 5%, var(--hw-surface)); box-shadow: 0 10px 24px -18px color-mix(in srgb, var(--hw-accent) 55%, transparent); }
+.en-stat-open:focus-visible { outline: 2px solid var(--hw-accent); outline-offset: 2px; }
+.en-stat-open.is-on { background: var(--hw-accent-soft); }
+.en-stat-who { position: absolute; top: 15px; right: 16px; display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 650; color: var(--hw-accent); opacity: 0; transform: translateX(-4px); transition: opacity .2s ease-in-out, transform .2s ease-in-out; }
+.en-stat-open:hover .en-stat-who, .en-stat-open:focus-visible .en-stat-who, .en-stat-open.is-on .en-stat-who { opacity: 1; transform: none; }
+/* The page's rise animation keeps a transform, which would pin the fixed panel inside the page. */
+.db-page:has(.en-ppl) { animation: none; }
+.en-ppl { position: fixed; top: 0; right: 0; bottom: 0; z-index: 70; width: min(440px, 100vw); display: flex; flex-direction: column; background: var(--hw-surface); box-shadow: -1px 0 0 color-mix(in srgb, var(--hw-ink) 5%, transparent), -24px 0 48px -28px color-mix(in srgb, var(--hw-deep-violet, #2a1a4d) 45%, transparent), -6px 0 18px -12px color-mix(in srgb, var(--hw-deep-violet, #2a1a4d) 20%, transparent); }
+.en-ppl.is-entering { animation: en-ppl-in .36s cubic-bezier(.65,0,.35,1); }
+@keyframes en-ppl-in { from { transform: translateX(100%); } to { transform: none; } }
+.en-ppl__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 22px 22px 4px; }
+.en-ppl__head h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.en-ppl__head p { margin: 4px 0 0; font-size: 12.5px; color: var(--hw-muted); }
+.en-ppl__close { flex: none; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; background: var(--hw-inner); color: var(--hw-muted); transition: background .2s ease-in-out, color .2s ease-in-out; }
+.en-ppl__close:hover { background: var(--hw-accent-soft); color: var(--hw-accent); }
+.en-ppl__chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 22px 0; }
+.en-ppl__chips a { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; background: var(--hw-inner); font-size: 12.5px; font-weight: 650; color: var(--hw-muted); text-decoration: none; transition: background .2s ease-in-out, color .2s ease-in-out; }
+.en-ppl__chips a span { font-weight: 500; font-variant-numeric: tabular-nums; opacity: .8; }
+.en-ppl__chips a:hover { color: var(--hw-ink); }
+.en-ppl__chips a.is-on { background: var(--hw-accent-soft); color: var(--hw-accent); }
+.en-ppl__search { display: flex; align-items: center; gap: 8px; margin: 14px 22px 6px; padding: 0 12px; border-radius: 12px; background: var(--hw-inner); box-shadow: inset 0 0 0 1px var(--hw-hairline); color: var(--hw-muted); transition: box-shadow .2s ease-in-out; }
+.en-ppl__search:focus-within { box-shadow: inset 0 0 0 1.5px var(--hw-accent-line), 0 0 0 3px color-mix(in srgb, var(--hw-accent) 14%, transparent); }
+.en-ppl__search input[type=search] { flex: 1; min-width: 0; border: 0; background: none; padding: 10px 0; font: inherit; font-size: 14px; color: var(--hw-ink); outline: 0; }
+.en-ppl__list { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 4px 12px 24px; }
+.en-ppl__rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.en-ppl__row { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; color: var(--hw-ink); text-decoration: none; transition: background .2s ease-in-out; }
+.en-ppl__row:hover { background: var(--hw-inner); }
+.en-ppl__row:focus-visible { outline: 2px solid var(--hw-accent); outline-offset: -2px; }
+.en-ppl__row .db-avatar { flex: none; width: 34px; height: 34px; }
+.en-ppl__who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.en-ppl__who strong { font-size: 13.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.en-ppl__who small { font-size: 12.5px; color: var(--hw-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.en-ppl__when { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12px; color: var(--hw-muted); font-variant-numeric: tabular-nums; }
+.en-ppl__times { font-size: 11.5px; padding: 1px 7px; border-radius: 999px; background: var(--hw-accent-soft); color: var(--hw-accent); font-weight: 650; }
+.en-ppl__more { display: table; margin: 10px auto 0; padding: 8px 16px; border-radius: 10px; background: var(--hw-inner); font-size: 13px; font-weight: 650; color: var(--hw-ink); text-decoration: none; }
+.en-ppl__more:hover { background: var(--hw-accent-soft); }
+.en-ppl__anon { display: flex; align-items: center; gap: 10px; margin: 14px 10px 0; padding: 12px 14px; border-radius: 12px; background: radial-gradient(color-mix(in srgb, var(--hw-accent) 9%, transparent) 1px, transparent 1.4px) 0 0 / 12px 12px, var(--hw-inner); font-size: 12.5px; color: var(--hw-muted); }
+.en-ppl__anon span { flex: none; width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--hw-surface); }
+.en-ppl__none { margin: 24px 10px 0; font-size: 13.5px; color: var(--hw-muted); text-align: center; }
+@media (max-width: 760px) { .en-ppl { width: 100vw; } .en-ppl__head { padding: 18px 16px 4px; } .en-ppl__chips { padding: 12px 16px 0; } .en-ppl__search { margin: 12px 16px 6px; } .en-ppl__search input[type=search] { font-size: 16px; } .en-ppl__list { padding: 4px 6px 24px; } .en-stat-who { opacity: 1; transform: none; font-size: 0; gap: 0; } .en-stat-who svg { width: 14px; height: 14px; } }
+@media (prefers-reduced-motion: reduce) { .en-ppl.is-entering { animation: none; } }
 </style>`);
 }
