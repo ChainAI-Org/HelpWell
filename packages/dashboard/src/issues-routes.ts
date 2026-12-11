@@ -267,7 +267,8 @@ export async function issuesScreens(
     );
   // Sub-issues show under their issue in the list, so they can be opened and dragged too.
   const children: Record<string, IssueSummary[]> = {};
-  if (filters.view === 'list' && !filters.q) {
+  // On the board they open under their card, to be carried out as issues of their own.
+  if ((filters.view === 'list' || filters.view === 'board') && !filters.q) {
     await Promise.all(
       issues
         .filter((issue) => issue.subIssueCount > 0)

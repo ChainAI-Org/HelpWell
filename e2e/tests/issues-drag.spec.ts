@@ -73,8 +73,10 @@ test('board cards and list rows reorder as they are carried, and the order is ke
   const d = (await first.locator('.is-col__head').boundingBox())!;
   await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2);
   await page.mouse.down();
-  await page.mouse.move(d.x + d.width / 2, d.y + d.height + 40, { steps: 12 });
-  await page.mouse.move(d.x + d.width / 2, d.y + d.height + 44);
+  // Near the top of the column, not over the middle of a card (that would nest it).
+  await page.mouse.move(d.x + d.width / 2, d.y + d.height + 4, { steps: 12 });
+  await page.waitForTimeout(300);
+  await page.mouse.move(d.x + d.width / 2, d.y + d.height + 6);
   const landed2 = page.waitForEvent('load');
   await page.mouse.up();
   await landed2;
@@ -267,10 +269,115 @@ test('a description being typed survives a change of status or assignee', async 
   const reloaded = page.waitForEvent('load');
   await select.selectOption(other);
   await reloaded;
-  await expect(page.locator('.is-edit--desc')).toHaveAttribute('open', '');
-  await expect(page.locator('.is-edit--desc textarea')).toHaveValue('Half a thought');
-  await page.locator('.is-edit--desc').getByRole('button', { name: 'Save' }).click();
-  await expect(page.locator('.is-edit--desc summary')).toContainText('Half a thought');
+  // Saved on the way out, or kept as a draft that comes back open: either way, nothing is lost.
+  const desc = page.locator('.is-edit--desc');
+  await expect
+    .poll(
+      async () =>
+        `${await desc.locator('textarea').inputValue()} ${await desc.locator('summary').textContent()}`,
+    )
+    .toContain('Half a thought');
+  if (await desc.evaluate((d) => (d as HTMLDetailsElement).open))
+    await desc.getByRole('button', { name: 'Done' }).click();
+  await expect(desc.locator('summary')).toContainText('Half a thought');
   await page.reload();
-  await expect(page.locator('.is-edit--desc')).not.toHaveAttribute('open', '');
+  await expect(desc).not.toHaveAttribute('open', '');
+});
+
+test('the description saves itself while typing and says so', async ({ admin, context, page }) => {
+  const stamp = Date.now().toString(36);
+  const made = (await admin.post('/admin/issues', { title: `Auto ${stamp}`, kind: 'task' })) as {
+    id: string;
+  };
+  await signInAsAdmin(context);
+  await page.goto(`${DASHBOARD_PATH}/issues?issue=${encodeURIComponent(made.id)}`);
+  await page.getByText('Add a description').click();
+  const field = page.locator('.is-edit--desc textarea');
+  await field.pressSequentially('First paragraph');
+  const state = page.locator('[data-save-state]');
+  await expect(state).toHaveText('Unsaved changes');
+  await expect(state).toHaveText('Saved');
+  // Still open; on the server already.
+  await expect(page.locator('.is-edit--desc')).toHaveAttribute('open', '');
+  await page.reload();
+  await expect(page.locator('.is-edit--desc summary')).toContainText('First paragraph');
+});
+
+test('a card held over another goes in as its sub-issue, and a sub-issue carried out is its own card', async ({
+  admin,
+  context,
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Phones have no drag.');
+  const stamp = Date.now().toString(36);
+  for (const n of ['Host', 'Guest'])
+    await admin.post('/admin/issues', { title: `Nest ${stamp} ${n}`, kind: 'task' });
+  await signInAsAdmin(context);
+  await page.setViewportSize({ width: 1800, height: 900 });
+  // No search: a search lists matching sub-issues as cards of their own.
+  await page.goto(`${DASHBOARD_PATH}/issues?view=board`);
+  const wrap = (t: string) =>
+    page
+      .locator('[data-card]')
+      .filter({ has: page.locator('.is-card__title', { hasText: `Nest ${stamp} ${t}` }) });
+  await expect(wrap('Host')).toHaveCount(1);
+  await expect(wrap('Guest')).toHaveCount(1);
+
+  // Held over the middle of Host: Host is marked, and the drop nests Guest in it.
+  const g = (await wrap('Guest').boundingBox())!;
+  const h = (await wrap('Host').boundingBox())!;
+  await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2, { steps: 12 });
+  await page.waitForTimeout(300);
+  const hb = (await wrap('Host').boundingBox())!;
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await expect(wrap('Host')).toHaveClass(/is-cardwrap--into/);
+  const landed = page.waitForEvent('load');
+  await page.mouse.up();
+  await landed;
+  await expect(wrap('Guest')).toHaveCount(0);
+  const host = wrap('Host');
+  const sub = host.locator('.is-card__sub', { hasText: 'Guest' });
+  // It was just nested into, so its sub-issues show.
+  await expect(sub).toBeVisible();
+
+  // The sub-issue carried out below Host: it is its own card again.
+  const s = (await sub.boundingBox())!;
+  await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
+  await page.mouse.down();
+  const below = (await host.boundingBox())!;
+  await page.mouse.move(below.x + below.width / 2, below.y + below.height + 60, { steps: 12 });
+  await page.waitForTimeout(300);
+  await page.mouse.move(below.x + below.width / 2, below.y + below.height + 64);
+  const out = page.waitForEvent('load');
+  await page.mouse.up();
+  await out;
+  await expect(wrap('Guest')).toHaveCount(1);
+  await expect(host.locator('[data-card-subs]')).toHaveCount(0);
+});
+
+test('a sub-issue is made a parent issue from its Part of line', async ({
+  admin,
+  context,
+  page,
+}) => {
+  const stamp = Date.now().toString(36);
+  const host = (await admin.post('/admin/issues', { title: `Up ${stamp} host`, kind: 'task' })) as {
+    id: string;
+  };
+  const sub = (await admin.post('/admin/issues', {
+    title: `Up ${stamp} sub`,
+    kind: 'task',
+    parentId: host.id,
+  })) as { id: string };
+  await signInAsAdmin(context);
+  await page.goto(`${DASHBOARD_PATH}/issues?issue=${encodeURIComponent(sub.id)}`);
+  const line = page.locator('.is-partof');
+  await expect(line).toContainText(`Up ${stamp} host`);
+  await line.hover();
+  await line.getByRole('button', { name: 'Make parent issue' }).click();
+  await expect(page.locator('.is-partof')).toHaveCount(0);
+  const after = await admin.get<{ parent: unknown }>(`/admin/issues/${sub.id}`);
+  expect(after.parent).toBeNull();
 });

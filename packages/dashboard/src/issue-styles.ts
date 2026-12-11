@@ -117,6 +117,16 @@ export const ISSUE_STYLES = `
 .is-kindform .db-select { width: auto; padding: 4px 28px 4px 9px; font-size: 12px; }
 .is-close { width: 30px; height: 30px; display: inline-grid; place-items: center; border-radius: 9px; color: var(--hw-muted); transition: background .18s ease-in-out, color .18s ease-in-out; }
 .is-close:hover { background: var(--hw-inner); color: var(--hw-ink); }
+.is-partof { display: flex; align-items: center; gap: 10px; min-width: 0; margin: -2px -8px 0; padding: 4px 8px; border-radius: 8px; font-size: 13px; }
+.is-partof:hover, .is-partof:focus-within { background: color-mix(in srgb, var(--hw-accent, #6a2fd6) 7%, transparent); }
+.is-partof__text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--hw-muted); }
+.is-partof__text a { color: var(--hw-accent, #6a2fd6); text-decoration: none; }
+.is-partof__text b { font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.is-partof__out { flex: none; margin: 0; opacity: 0; transition: opacity .15s ease-out; }
+.is-partof:hover .is-partof__out, .is-partof:focus-within .is-partof__out { opacity: 1; }
+@media (hover: none) { .is-partof__out { opacity: 1; } }
+.is-partof__btn { font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1; color: var(--hw-accent, #6a2fd6); background: var(--hw-surface, #fff); border: 1px solid color-mix(in srgb, var(--hw-accent, #6a2fd6) 30%, transparent); border-radius: 7px; padding: 6px 9px; cursor: pointer; }
+.is-partof__btn:hover { background: color-mix(in srgb, var(--hw-accent, #6a2fd6) 10%, var(--hw-surface, #fff)); }
 .is-back-link { display: inline-flex; align-items: center; gap: 4px; font: 600 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--hw-muted); padding: 3px 8px 3px 4px; border-radius: 7px; background: var(--hw-inner); }
 .is-panel__title { margin: 0; font-size: 19px; line-height: 1.3; letter-spacing: -.01em; }
 .is-facts { margin: -6px 0 0; font-size: 12.5px; color: var(--hw-muted); }
@@ -161,7 +171,12 @@ export const ISSUE_STYLES = `
 .is-section__head h3 { margin: 0; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--hw-muted); font-weight: 700; }
 .is-link { font-size: 12.5px; font-weight: 650; color: var(--hw-accent); padding: 3px 9px; border-radius: 7px; background: var(--hw-accent-soft); }
 .is-desc { font-size: 14px; line-height: 1.6; }
-.is-desc p { margin: 0 0 8px; }
+.is-desc p { margin: 0 0 calc(1.6em * .65); }
+/* The description saves itself; beside its heading, whether what is shown is saved. */
+.is-save-state { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; color: var(--hw-muted); transition: color .2s ease-in-out; }
+.is-save-state--saved { color: #187c58; }
+.is-save-state--dirty { color: #a15c07; }
+.is-save-state--failed { color: #c2362b; }
 .is-desc a[href*="/issues?issue="] { font: 600 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 6px; border-radius: 6px; background: #f0eafe; color: #6a2fd6; text-decoration: none; }
 .is-subs, .is-convos, .is-events { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .is-subs { grid-template-columns: minmax(0, 1fr); }
@@ -383,6 +398,23 @@ input.is-col__name { cursor: text; background: var(--hw-surface, #fff); box-shad
 .is-cardwrap { position: relative; transition: opacity .3s ease-in-out, transform .3s ease-in-out; }
 .is-cardwrap--leaving { opacity: .35; transform: scale(.98); }
 .is-cardwrap .is-card { padding-right: 40px; }
+/* A card's sub-issues: a tray under the card, folded behind a count. */
+.is-card__subtoggle { display: flex; align-items: center; gap: 5px; width: calc(100% - 16px); margin: -4px 8px 0; padding: 6px 10px 5px; border: 0; border-radius: 0 0 10px 10px; background: color-mix(in srgb, var(--c) 8%, var(--hw-surface)); color: var(--hw-muted); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; transition: color .16s ease-in-out, background .16s ease-in-out; }
+.is-card__subtoggle:hover { color: var(--hw-ink); background: color-mix(in srgb, var(--c) 13%, var(--hw-surface)); }
+.is-card__subtoggle svg:last-child { margin-left: auto; transition: transform .2s ease-in-out; }
+.is-card__subtoggle[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.is-card__subs { display: grid; gap: 4px; margin: 0 8px; padding: 6px; border-radius: 0 0 10px 10px; background: color-mix(in srgb, var(--c) 8%, var(--hw-surface)); animation: is-quick-in .2s cubic-bezier(.2,.7,.25,1); }
+.is-card__subs[hidden] { display: none; }
+.is-card__subtoggle[aria-expanded="true"] { border-radius: 0; }
+.is-card__sub { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 5px 7px; border-radius: 8px; background: var(--hw-surface); color: var(--hw-ink); font-size: 12.5px; font-weight: 550; text-decoration: none; cursor: grab; transition: background .16s ease-in-out, opacity .16s ease-in-out; }
+.is-card__sub:hover { background: color-mix(in srgb, var(--c) 6%, var(--hw-surface)); }
+.is-card__sub .is-dot { width: 8px; height: 8px; }
+.is-card__sub .is-key { flex: none; font-size: 10.5px; }
+.is-card__subt { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.is-card__sub--done .is-card__subt { color: var(--hw-muted); text-decoration: line-through; }
+.is-card__sub--lifted { opacity: .35; }
+/* Held over the middle of a card: it will go in as a sub-issue. */
+.is-cardwrap--into .is-card { box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 55%, transparent), 0 14px 28px -16px color-mix(in srgb, var(--c) 70%, #2a1a4d); transform: scale(1.02); }
 .is-done-form { position: absolute; top: 10px; right: 10px; margin: 0; }
 .is-done { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1.5px solid color-mix(in oklab, var(--hw-ink) 26%, transparent); background: var(--hw-surface); color: transparent; display: grid; place-items: center; cursor: pointer; transition: background .18s ease-in-out, border-color .18s ease-in-out, color .18s ease-in-out; }
 .is-done:hover { border-color: #16a34a; color: #16a34a; }

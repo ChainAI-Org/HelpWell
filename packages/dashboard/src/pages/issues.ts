@@ -383,6 +383,26 @@ function roleBadge(status: IssueStatus): RawHtml | null {
 }
 
 /**
+ * A board card's sub-issues: folded under it behind a count, each one a row that can be
+ * carried out onto the board to become an issue of its own.
+ */
+function cardSubs(
+  context: DashboardContext,
+  issue: IssueSummary,
+  subs: IssueSummary[],
+  filters: IssueFilters,
+): RawHtml | null {
+  if (!subs.length) return null;
+  return html`<button type="button" class="is-card__subtoggle" data-card-subs="${issue.id}" aria-expanded="false">${raw(icon('layers', 12))}${plural(subs.length, 'sub-issue')}${raw(icon('chevron', 12))}</button>
+    <div class="is-card__subs" data-card-subs-list="${issue.id}" hidden>${join(
+      subs.map(
+        (sub) =>
+          html`<a class="is-card__sub${sub.status.closed ? ' is-card__sub--done' : ''}" href="${raw(safeHref(issuesHref(context, { ...filters, issue: sub.id })))}" draggable="true" data-sub-row="${sub.id}" data-parent="${issue.id}" data-from="${sub.statusId}" title="Drag out to make it its own issue"><i class="is-dot is-dot--${sub.status.color}"></i><span class="is-key">${sub.key}</span><span class="is-card__subt">${sub.title}</span></a>`,
+      ),
+    )}</div>`;
+}
+
+/**
  * The New issue tile at the foot of a column (every column but the Completed one). It opens a
  * name field in place; Enter adds the issue to that column.
  */
@@ -475,7 +495,7 @@ function board(context: DashboardContext, data: IssuesPageData): RawHtml {
             cards.map(
               (
                 issue,
-              ) => html`<div class="is-cardwrap${issue.status.closed ? ' is-cardwrap--done' : ''}" data-card="${issue.id}" data-from="${issue.statusId}">
+              ) => html`<div class="is-cardwrap${issue.status.closed ? ' is-cardwrap--done' : ''}" data-card="${issue.id}" data-from="${issue.statusId}" data-subs="${String(issue.subIssueCount)}">
       <a class="is-card" href="${raw(safeHref(issuesHref(context, { ...data.filters, issue: issue.id })))}" data-issue="${issue.id}"${edit ? raw(' draggable="true"') : null}>
       <span class="is-card__top">${kindIcon(issue.kind)}<span class="is-key">${issue.key}</span>${issue.subIssueCount ? html`<span class="is-subcount">${raw(icon('layers', 12))}${String(issue.subIssueCount)}</span>` : null}</span>
       <span class="is-card__title">${issue.title}</span>
@@ -486,6 +506,7 @@ function board(context: DashboardContext, data: IssuesPageData): RawHtml {
           ? html`<form method="post" action="${context.basePath}/issues/${encodeURIComponent(issue.id)}" class="is-done-form"><input type="hidden" name="action" value="complete"><input type="hidden" name="back" value="${back}"><button type="submit" class="is-done" aria-pressed="${issue.status.closed ? 'true' : 'false'}" aria-label="${issue.status.closed ? `Reopen ${issue.key}` : `Complete ${issue.key}`}" title="${issue.status.closed ? 'Reopen' : `Complete: move to ${done.name}`}">${raw(icon('check', 12))}</button></form>`
           : null
       }
+      ${edit ? cardSubs(context, issue, data.children?.[issue.id] ?? [], data.filters) : null}
     </div>`,
             ),
           )
@@ -734,14 +755,14 @@ export function issuePanel(
     : null;
   // Click the text itself to edit it; links in it still open.
   const description = html`<section class="is-section">
-  <div class="is-section__head"><h3>Description</h3></div>
+  <div class="is-section__head"><h3>Description</h3>${edit ? html`<span class="is-save-state" data-save-state aria-live="polite"></span>` : null}</div>
   ${
     edit
       ? html`<details class="is-edit is-edit--desc">
     <summary>${shown ?? html`<span class="is-desc__add">Add a description</span>`}<span class="db-sr">Edit the description</span></summary>
     <form method="post" action="${action}" class="is-edit__form" data-edit-desc>${hidden}<input type="hidden" name="action" value="update">
       <textarea class="db-textarea" name="description" rows="7" data-issue-mentions data-except="${issue.id}" placeholder="What happens, what should happen. Type # to link another issue, @ to tag someone.">${issue.description}</textarea>
-      <div class="is-edit__actions">${button('Save', { tone: 'primary' })}<button class="db-btn" type="button" data-edit-cancel>Cancel</button></div>
+      <div class="is-edit__actions">${button('Done')}</div>
     </form></details>`
       : (shown ?? html`<p class="db-muted">No description yet.</p>`)
   }
@@ -857,6 +878,15 @@ export function issuePanel(
     }
     <a class="is-close" href="${raw(safeHref(close))}" aria-label="Close">${raw(icon('close', 16))}</a>
   </div>
+  ${
+    issue.parent
+      ? html`<div class="is-partof"><span class="is-partof__text">Part of <a href="${raw(safeHref(issuesHref(context, { ...options.filters, issue: issue.parent.id })))}"><b>${issue.parent.key}</b> ${issue.parent.title}</a></span>${
+          edit
+            ? html`<form method="post" action="${action}" class="is-partof__out">${hidden}<input type="hidden" name="action" value="update"><input type="hidden" name="parentId" value=""><button type="submit" class="is-partof__btn" title="Take it out of ${issue.parent.key}, as an issue of its own">Make parent issue</button></form>`
+            : null
+        }</div>`
+      : null
+  }
   ${title}
   ${facts}
   ${controls}

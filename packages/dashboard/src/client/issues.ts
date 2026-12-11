@@ -123,9 +123,61 @@ export const ISSUES_JS = `
     var unmark = function () {
       document.querySelectorAll('.is-col--over').forEach(function (col) { col.classList.remove('is-col--over'); });
     };
+    var clearInto = function () {
+      document.querySelectorAll('.is-cardwrap--into').forEach(function (el) { el.classList.remove('is-cardwrap--into'); });
+    };
+    // A card's sub-issues fold under it; which are open is kept for this tab.
+    var OPEN = 'hw-card-subs';
+    var openSubs = [];
+    try { openSubs = JSON.parse(sessionStorage.getItem(OPEN) || '[]'); } catch (e) {}
+    document.querySelectorAll('[data-card-subs]').forEach(function (toggle) {
+      var id = toggle.getAttribute('data-card-subs');
+      var list = document.querySelector('[data-card-subs-list="' + id + '"]');
+      var set = function (open) {
+        list.hidden = !open;
+        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      };
+      if (openSubs.indexOf(id) >= 0) set(true);
+      toggle.addEventListener('click', function () {
+        var open = list.hidden;
+        set(open);
+        openSubs = openSubs.filter(function (x) { return x !== id; });
+        if (open) openSubs.push(id);
+        try { sessionStorage.setItem(OPEN, JSON.stringify(openSubs)); } catch (e) {}
+      });
+    });
+    // A sub-issue carried out: a stand-in card shows where it would land as its own issue.
+    var lifted = null;
     document.addEventListener('dragstart', function (event) {
+      var sub = event.target.closest && event.target.closest('[data-sub-row]');
+      if (!sub) return;
+      var wrap = sub.closest('[data-card]');
+      var ghost = document.createElement('div');
+      ghost.className = 'is-cardwrap is-cardwrap--carried is-cardwrap--ghost';
+      ghost.setAttribute('data-card', sub.getAttribute('data-sub-row'));
+      ghost.setAttribute('data-from', sub.getAttribute('data-from'));
+      ghost.setAttribute('data-parent', sub.getAttribute('data-parent'));
+      ghost.setAttribute('data-subs', '0');
+      ghost.innerHTML = '<div class="is-card" style="height:56px"></div>';
+      carried = ghost;
+      lifted = sub;
+      dropped = false;
+      home = null;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', sub.getAttribute('data-sub-row'));
+      if (event.dataTransfer.setDragImage) event.dataTransfer.setDragImage(sub, 16, 14);
+      setTimeout(function () {
+        if (carried !== ghost) return;
+        sub.classList.add('is-card__sub--lifted');
+        boardEl.classList.add('is-board--carrying');
+        glideAside(allCards(), function () { wrap.parentElement.insertBefore(ghost, wrap.nextSibling); });
+      }, 0);
+    });
+    document.addEventListener('dragstart', function (event) {
+      if (event.target.closest && event.target.closest('[data-sub-row]')) return;
       var card = event.target.closest && event.target.closest('[data-issue][draggable]');
       if (!card) return;
+      lifted = null;
       carried = card.closest('[data-card]') || card;
       dropped = false;
       home = { parent: carried.parentElement, next: carried.nextElementSibling };
@@ -146,6 +198,13 @@ export const ISSUES_JS = `
       was.classList.remove('is-cardwrap--carried');
       boardEl.classList.remove('is-board--carrying');
       unmark();
+      clearInto();
+      if (lifted) {
+        lifted.classList.remove('is-card__sub--lifted');
+        lifted = null;
+        if (!dropped) glideAside(allCards(), function () { was.remove(); });
+        return;
+      }
       // Let go somewhere else: it glides back to where it was.
       if (!dropped && home && was.parentElement) {
         var spot = home;
@@ -160,8 +219,20 @@ export const ISSUES_JS = `
       if (!col.classList.contains('is-col--over')) { unmark(); col.classList.add('is-col--over'); }
       var stack = col.querySelector('.is-col__cards');
       if (!stack) return;
-      // The carried card goes before the first card whose middle is below the pointer.
       var y = event.clientY;
+      // Held over the middle of another card: it goes in as that card's sub-issue.
+      var over = event.target.closest && event.target.closest('[data-card]');
+      if (over && over !== carried && !over.classList.contains('is-cardwrap--ghost')) {
+        var obox = layoutBox(over);
+        var at = (y - obox.top) / Math.max(1, obox.height);
+        var canNest = carried.getAttribute('data-subs') === '0' && carried.getAttribute('data-parent') !== over.getAttribute('data-card');
+        if (canNest && at > 0.3 && at < 0.7) {
+          if (!over.classList.contains('is-cardwrap--into')) { clearInto(); over.classList.add('is-cardwrap--into'); }
+          return;
+        }
+      }
+      clearInto();
+      // The carried card goes before the first card whose middle is below the pointer.
       var next = null;
       var cards = stack.querySelectorAll('[data-card]');
       for (var i = 0; i < cards.length; i++) {
@@ -186,6 +257,20 @@ export const ISSUES_JS = `
       unmark();
       var id = carried.getAttribute('data-card');
       var fields = new URLSearchParams();
+      var into = document.querySelector('.is-cardwrap--into');
+      clearInto();
+      if (into) {
+        // Into another card: it becomes that issue's sub-issue, last among them.
+        fields.append('ids', id);
+        fields.append('parentId', into.getAttribute('data-card'));
+        fields.append('moved', id);
+        fields.append('back', move.elements.back.value);
+        try { var keep = JSON.parse(sessionStorage.getItem(OPEN) || '[]'); keep.push(into.getAttribute('data-card')); sessionStorage.setItem(OPEN, JSON.stringify(keep)); } catch (e) {}
+        fetch(move.action.replace(/\\/move$/, '/order'), { method: 'POST', credentials: 'same-origin', body: fields, redirect: 'follow' })
+          .then(function (response) { window.location.href = response.url || window.location.href; })
+          .catch(function () { window.location.reload(); });
+        return;
+      }
       // The board as it shows now, column by column: the new order.
       allCards().forEach(function (card) { fields.append('ids', card.getAttribute('data-card')); });
       fields.append('moved', id);
@@ -233,7 +318,7 @@ export const ISSUES_JS = `
     });
     // A description being typed is kept through anything that reloads the page (a new
     // assignee, status or due date), and comes back open with the cursor at its end.
-    var draftKey = field.tagName === 'TEXTAREA' ? 'hw-desc-draft:' + form.action : null;
+    var draftKey = field.tagName === 'TEXTAREA' ? 'hw-desc-draft:' + form.getAttribute('action') : null;
     var forget = function () { if (draftKey) try { sessionStorage.removeItem(draftKey); } catch (e) {} };
     if (draftKey) {
       field.addEventListener('input', function () {
@@ -249,6 +334,45 @@ export const ISSUES_JS = `
       } catch (e) {}
     }
     var close = function () { forget(); field.value = original; details.open = false; };
+    // The description saves itself a moment after typing stops, and when the field is left;
+    // Done (or Escape) shows it saved. The heading says whether what is shown is saved.
+    var state = draftKey && details.closest('.is-section') && details.closest('.is-section').querySelector('[data-save-state]');
+    var autoTimer = null;
+    var autoBusy = false;
+    var shown = function (text, kind) {
+      if (!state) return;
+      state.textContent = text;
+      state.className = 'is-save-state' + (kind ? ' is-save-state--' + kind : '');
+    };
+    var autosave = function () {
+      clearTimeout(autoTimer);
+      if (!draftKey || autoBusy || field.value === original) return;
+      var value = field.value;
+      autoBusy = true;
+      shown('Saving…', '');
+      var body = new URLSearchParams(new FormData(form));
+      fetch(form.getAttribute('action'), { method: 'POST', credentials: 'same-origin', body: body, redirect: 'follow' })
+        .then(function (response) {
+          if (!response.ok) throw new Error('not saved');
+          original = value;
+          forget();
+          shown(field.value === original ? 'Saved' : 'Unsaved changes', field.value === original ? 'saved' : 'dirty');
+        })
+        .catch(function () { shown('Not saved', 'failed'); })
+        .then(function () {
+          autoBusy = false;
+          if (field.value !== original) autoTimer = setTimeout(autosave, 900);
+        });
+    };
+    if (draftKey) {
+      field.addEventListener('input', function () {
+        if (field.value === original) { clearTimeout(autoTimer); shown('Saved', 'saved'); return; }
+        shown('Unsaved changes', 'dirty');
+        clearTimeout(autoTimer);
+        autoTimer = setTimeout(autosave, 900);
+      });
+      field.addEventListener('blur', function () { if (!sending) autosave(); });
+    }
     details.addEventListener('toggle', function () {
       if (!details.open) return;
       field.focus();
@@ -256,12 +380,15 @@ export const ISSUES_JS = `
       field.setSelectionRange(at, at);
     });
     var sending = false;
-    form.addEventListener('submit', function () { sending = true; forget(); });
+    form.addEventListener('submit', function () { sending = true; clearTimeout(autoTimer); forget(); });
     field.addEventListener('keydown', function (event) {
       if (event.key === 'Escape' && !document.querySelector('.hw-mentions')) {
-        event.preventDefault(); event.stopPropagation(); close();
+        event.preventDefault(); event.stopPropagation();
+        if (draftKey) { clearTimeout(autoTimer); if (form.requestSubmit) form.requestSubmit(); else form.submit(); return; }
+        close();
       } else if (event.key === 'Enter' && (field.tagName === 'INPUT' || event.metaKey || event.ctrlKey)) {
         event.preventDefault();
+        if (draftKey) { form.requestSubmit(); return; }
         if (field.value.trim() && field.value !== original) form.requestSubmit(); else close();
       }
     });
