@@ -123,8 +123,12 @@ export const ISSUES_JS = `
     var unmark = function () {
       document.querySelectorAll('.is-col--over').forEach(function (col) { col.classList.remove('is-col--over'); });
     };
+    // Nesting asks for a moment's hold: the card pulses for a second first, so a card only
+    // passing over another is never nested by surprise.
+    var nestTimer = null;
     var clearInto = function () {
-      document.querySelectorAll('.is-cardwrap--into').forEach(function (el) { el.classList.remove('is-cardwrap--into'); });
+      clearTimeout(nestTimer);
+      document.querySelectorAll('.is-cardwrap--into, .is-cardwrap--wait').forEach(function (el) { el.classList.remove('is-cardwrap--into', 'is-cardwrap--wait'); });
     };
     // A card's sub-issues fold under it; which are open is kept for this tab.
     var OPEN = 'hw-card-subs';
@@ -227,7 +231,16 @@ export const ISSUES_JS = `
         var at = (y - obox.top) / Math.max(1, obox.height);
         var canNest = carried.getAttribute('data-subs') === '0' && carried.getAttribute('data-parent') !== over.getAttribute('data-card');
         if (canNest && at > 0.3 && at < 0.7) {
-          if (!over.classList.contains('is-cardwrap--into')) { clearInto(); over.classList.add('is-cardwrap--into'); }
+          if (!over.classList.contains('is-cardwrap--into') && !over.classList.contains('is-cardwrap--wait')) {
+            clearInto();
+            over.classList.add('is-cardwrap--wait');
+            var waiting = over;
+            nestTimer = setTimeout(function () {
+              if (!waiting.classList.contains('is-cardwrap--wait')) return;
+              waiting.classList.remove('is-cardwrap--wait');
+              waiting.classList.add('is-cardwrap--into');
+            }, 1000);
+          }
           return;
         }
       }

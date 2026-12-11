@@ -414,6 +414,8 @@ input.is-col__name { cursor: text; background: var(--hw-surface, #fff); box-shad
 .is-card__sub--done .is-card__subt { color: var(--hw-muted); text-decoration: line-through; }
 .is-card__sub--lifted { opacity: .35; }
 /* Held over the middle of a card: it will go in as a sub-issue. */
+.is-cardwrap--wait::after { content: ""; position: absolute; inset: -3px; border-radius: 15px; pointer-events: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 55%, transparent); animation: is-nest-wait 1s ease-in-out both; }
+@keyframes is-nest-wait { 0% { opacity: 0; transform: scale(.98); } 35% { opacity: .9; transform: scale(1.015); } 65% { opacity: .45; transform: scale(1); } 100% { opacity: 1; transform: scale(1.02); } }
 .is-cardwrap--into .is-card { box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 55%, transparent), 0 14px 28px -16px color-mix(in srgb, var(--c) 70%, #2a1a4d); transform: scale(1.02); }
 .is-done-form { position: absolute; top: 10px; right: 10px; margin: 0; }
 .is-done { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1.5px solid color-mix(in oklab, var(--hw-ink) 26%, transparent); background: var(--hw-surface); color: transparent; display: grid; place-items: center; cursor: pointer; transition: background .18s ease-in-out, border-color .18s ease-in-out, color .18s ease-in-out; }

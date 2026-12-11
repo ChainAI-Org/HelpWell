@@ -332,7 +332,10 @@ test('a card held over another goes in as its sub-issue, and a sub-issue carried
   await page.waitForTimeout(300);
   const hb = (await wrap('Host').boundingBox())!;
   await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
-  await expect(wrap('Host')).toHaveClass(/is-cardwrap--into/);
+  // It pulses for a second first, then lights up as the place it goes into.
+  await expect(wrap('Host')).toHaveClass(/is-cardwrap--wait/);
+  await expect(wrap('Host')).not.toHaveClass(/is-cardwrap--into/);
+  await expect(wrap('Host')).toHaveClass(/is-cardwrap--into/, { timeout: 2000 });
   const landed = page.waitForEvent('load');
   await page.mouse.up();
   await landed;
