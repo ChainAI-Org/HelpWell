@@ -382,6 +382,19 @@ function roleBadge(status: IssueStatus): RawHtml | null {
   return null;
 }
 
+/**
+ * The New issue tile at the foot of a column (every column but the Completed one). It opens a
+ * name field in place; Enter adds the issue to that column.
+ */
+function quickAdd(context: DashboardContext, status: IssueStatus): RawHtml {
+  return html`<button type="button" class="is-col__new" data-col-new aria-label="New issue in ${status.name}">${raw(icon('plus', 15))}<span>New issue</span></button>
+    <form class="is-col__quick" method="post" action="${context.basePath}/issues/new" data-col-quick hidden>
+      <input type="hidden" name="kind" value="task"><input type="hidden" name="statusId" value="${status.id}"><input type="hidden" name="view" value="board">
+      <textarea name="title" rows="2" maxlength="200" required placeholder="Name the issue" aria-label="New issue in ${status.name}"></textarea>
+      <div class="is-col__quickfoot">${button('Add issue', { tone: 'primary' })}<button type="button" class="is-col__quickx" data-quick-close aria-label="Close">${raw(icon('close', 14))}</button></div>
+    </form>`;
+}
+
 function columnHead(
   status: IssueStatus,
   count: number,
@@ -406,7 +419,7 @@ function columnHead(
       : item('started', raw(icon('code', 16)), 'Mark as Working');
   return html`<header class="is-col__head is-col__head--edit" draggable="true" data-col-drag="${status.id}">
     <button type="button" class="is-col__dot" data-col-open aria-label="Color of ${status.name}"><i class="is-dot is-dot--${status.color}"></i></button>
-    <strong class="is-col__name" data-col-name tabindex="0" role="button" aria-label="Rename ${status.name}">${status.name}</strong>
+    <strong class="is-col__name" data-col-name tabindex="0" role="button" aria-label="Rename ${status.name}" title="${status.name}">${status.name}</strong>
     ${roleBadge(status)}
     <span class="is-col__count">${String(count)}</span>
     <details class="is-more is-colmenu">
@@ -478,6 +491,7 @@ function board(context: DashboardContext, data: IssuesPageData): RawHtml {
           )
         : html`<p class="is-col__empty">Nothing here.</p>`
     }
+    ${edit && status.id !== done?.id ? quickAdd(context, status) : null}
     </div>
   </section>`;
     }),

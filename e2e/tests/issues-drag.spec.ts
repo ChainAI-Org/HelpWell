@@ -161,3 +161,116 @@ test('typing # shows a known issue as a purple chip, and @ tags a person', async
   await expect(desc.locator(`a[href*="/issues?issue="]`)).toHaveText(`#${target.key}`);
   await expect(desc.locator('a[href^="#person-"]')).toHaveText(`@${name}`);
 });
+
+test('a column is carried by its title, its header sits on one line, and New issue adds to a column', async ({
+  context,
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Phones have no drag.');
+  await signInAsAdmin(context);
+  await page.setViewportSize({ width: 1800, height: 900 });
+  await page.goto(`${DASHBOARD_PATH}/issues?view=board`);
+  const order = () =>
+    page
+      .locator('.is-board .is-col[data-status]')
+      .evaluateAll((els) => els.map((el) => el.getAttribute('data-status')));
+  await expect.poll(async () => (await order()).length).toBeGreaterThan(2);
+  const before = await order();
+  const second = page.locator(`.is-col[data-status="${before[1]}"]`);
+  const head = second.locator('.is-col__head');
+
+  // The dot, the name and the count share one middle line.
+  const middles = await head.evaluate((h) => {
+    const mid = (el: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const box = (el.textContent ? range : el).getBoundingClientRect();
+      return box.top + box.height / 2;
+    };
+    return [
+      mid(h.querySelector('.is-dot')!),
+      mid(h.querySelector('.is-col__name')!),
+      mid(h.querySelector('.is-col__count')!),
+    ];
+  });
+  expect(Math.abs(middles[0]! - middles[1]!)).toBeLessThan(1.5);
+  expect(Math.abs(middles[1]! - middles[2]!)).toBeLessThan(1.5);
+
+  // Carried by its name to the left of the first column: the slot moves there while carried.
+  const name = (await head.locator('.is-col__name').boundingBox())!;
+  const first = (await page.locator(`.is-col[data-status="${before[0]}"]`).boundingBox())!;
+  await page.mouse.move(name.x + 20, name.y + name.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(first.x + 30, name.y + 60, { steps: 12 });
+  await expect(second).toHaveClass(/is-col--moving/);
+  await expect.poll(async () => (await order())[0]).toBe(before[1]);
+  const landed = page.waitForEvent('load');
+  await page.mouse.up();
+  await landed;
+  await expect.poll(async () => (await order()).slice(0, 2)).toEqual([before[1], before[0]]);
+  // And back, so the other tests see the usual order.
+  const back = (await page
+    .locator(`.is-col[data-status="${before[0]}"] .is-col__name`)
+    .boundingBox())!;
+  const firstNow = (await page.locator(`.is-col[data-status="${before[1]}"]`).boundingBox())!;
+  await page.mouse.move(back.x + 20, back.y + back.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(firstNow.x + 30, back.y + 60, { steps: 12 });
+  const landed2 = page.waitForEvent('load');
+  await page.mouse.up();
+  await landed2;
+  await expect.poll(order).toEqual(before);
+
+  // New issue at the foot of a column adds it there, and the field opens again for the next one.
+  const stamp = Date.now().toString(36);
+  const col = page.locator(`.is-col[data-status="${before[1]}"]`);
+  await col.getByRole('button', { name: /New issue in/ }).click();
+  const field = col.getByRole('textbox', { name: /New issue in/ });
+  await expect(field).toBeFocused();
+  await field.fill(`Quick ${stamp}`);
+  const added = page.waitForEvent('load');
+  await field.press('Enter');
+  await added;
+  await expect(
+    page.locator(`.is-col[data-status="${before[1]}"] .is-card`, { hasText: `Quick ${stamp}` }),
+  ).toBeVisible();
+  await expect(
+    page
+      .locator(`.is-col[data-status="${before[1]}"]`)
+      .getByRole('textbox', { name: /New issue in/ }),
+  ).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator(`.is-col[data-status="${before[1]}"] [data-col-quick]`)).toBeHidden();
+  // The Completed column has no tile.
+  await expect(page.locator('.is-col:has(.is-role--done) [data-col-new]')).toHaveCount(0);
+});
+
+test('a description being typed survives a change of status or assignee', async ({
+  admin,
+  context,
+  page,
+}) => {
+  const stamp = Date.now().toString(36);
+  const made = (await admin.post('/admin/issues', { title: `Keep ${stamp}`, kind: 'task' })) as {
+    id: string;
+  };
+  await signInAsAdmin(context);
+  await page.goto(`${DASHBOARD_PATH}/issues?issue=${encodeURIComponent(made.id)}`);
+  await page.getByText('Add a description').click();
+  const field = page.locator('.is-edit--desc textarea');
+  await expect(field).toBeFocused();
+  await field.pressSequentially('Half a thought');
+  const select = page.locator('[data-issue-status] select');
+  const other = await select.evaluate(
+    (el) => [...(el as HTMLSelectElement).options].find((o) => !o.selected)!.value,
+  );
+  const reloaded = page.waitForEvent('load');
+  await select.selectOption(other);
+  await reloaded;
+  await expect(page.locator('.is-edit--desc')).toHaveAttribute('open', '');
+  await expect(page.locator('.is-edit--desc textarea')).toHaveValue('Half a thought');
+  await page.locator('.is-edit--desc').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('.is-edit--desc summary')).toContainText('Half a thought');
+  await page.reload();
+  await expect(page.locator('.is-edit--desc')).not.toHaveAttribute('open', '');
+});

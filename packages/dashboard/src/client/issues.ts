@@ -80,9 +80,14 @@ export const ISSUES_JS = `
   function layoutBox(el) {
     var box = el.getBoundingClientRect();
     var t = getComputedStyle(el).transform;
+    var dx = 0;
     var dy = 0;
-    if (t && t !== 'none' && window.DOMMatrixReadOnly) dy = new DOMMatrixReadOnly(t).m42;
-    return { top: box.top - dy, height: box.height };
+    if (t && t !== 'none' && window.DOMMatrixReadOnly) {
+      var m = new DOMMatrixReadOnly(t);
+      dx = m.m41;
+      dy = m.m42;
+    }
+    return { top: box.top - dy, height: box.height, left: box.left - dx, width: box.width };
   }
   // Moves things on the page, and every element in scope that changed place glides there from
   // where it was, picking up from wherever an earlier glide had got to.
@@ -169,8 +174,8 @@ export const ISSUES_JS = `
       if (carried.parentElement === stack && after === next) return;
       var it = carried;
       glideAside(allCards(), function () {
-        if (next) stack.insertBefore(it, next);
-        else stack.appendChild(it);
+        // The New issue tile stays last: a card dropped at the end goes above it.
+        stack.insertBefore(it, next || stack.querySelector('[data-col-new]'));
       });
     });
     document.addEventListener('drop', function (event) {
@@ -226,7 +231,24 @@ export const ISSUES_JS = `
         }
       }
     });
-    var close = function () { field.value = original; details.open = false; };
+    // A description being typed is kept through anything that reloads the page (a new
+    // assignee, status or due date), and comes back open with the cursor at its end.
+    var draftKey = field.tagName === 'TEXTAREA' ? 'hw-desc-draft:' + form.action : null;
+    var forget = function () { if (draftKey) try { sessionStorage.removeItem(draftKey); } catch (e) {} };
+    if (draftKey) {
+      field.addEventListener('input', function () {
+        try {
+          if (field.value !== original) sessionStorage.setItem(draftKey, field.value);
+          else sessionStorage.removeItem(draftKey);
+        } catch (e) {}
+      });
+      try {
+        var kept = sessionStorage.getItem(draftKey);
+        if (kept !== null && kept !== original) { field.value = kept; details.open = true; }
+        else forget();
+      } catch (e) {}
+    }
+    var close = function () { forget(); field.value = original; details.open = false; };
     details.addEventListener('toggle', function () {
       if (!details.open) return;
       field.focus();
@@ -234,7 +256,7 @@ export const ISSUES_JS = `
       field.setSelectionRange(at, at);
     });
     var sending = false;
-    form.addEventListener('submit', function () { sending = true; });
+    form.addEventListener('submit', function () { sending = true; forget(); });
     field.addEventListener('keydown', function (event) {
       if (event.key === 'Escape' && !document.querySelector('.hw-mentions')) {
         event.preventDefault(); event.stopPropagation(); close();
@@ -1005,54 +1027,127 @@ export const ISSUES_JS = `
       }
     } catch (e) {}
 
-    // Drag a column by its header to a new place.
+    // A column is carried by its title area, like a card: the others glide aside to show where
+    // it lands, and letting go anywhere off the board puts every column back.
     var movingCol = null;
-    var clearCols = function () {
-      board.querySelectorAll('.is-col--before, .is-col--after').forEach(function (el) { el.classList.remove('is-col--before', 'is-col--after'); });
-    };
+    var carriedCol = null;
+    var startCols = [];
+    var colDropped = false;
+    var colsNow = function () { return Array.prototype.slice.call(board.querySelectorAll('.is-col[data-status]')); };
     board.addEventListener('dragstart', function (event) {
       var head = event.target.closest && event.target.closest('[data-col-drag]');
-      if (!head || event.target.closest('[data-issue]')) return;
+      if (!head || event.target.closest('[data-issue]') || event.target.closest('input')) return;
       var col = head.closest('.is-col');
       movingCol = head.getAttribute('data-col-drag');
+      carriedCol = col;
+      startCols = colsNow();
+      colDropped = false;
       event.dataTransfer.effectAllowed = 'move';
       event.dataTransfer.setData('application/x-helpwell-column', movingCol);
-      if (event.dataTransfer.setDragImage) event.dataTransfer.setDragImage(col, 24, 18);
-      setTimeout(function () { col.classList.add('is-col--moving'); }, 0);
+      var box = col.getBoundingClientRect();
+      if (event.dataTransfer.setDragImage) event.dataTransfer.setDragImage(col, Math.max(0, event.clientX - box.left), Math.max(0, event.clientY - box.top));
+      // After the browser has taken its picture of the column, its place shows as a soft slot.
+      setTimeout(function () {
+        if (carriedCol !== col) return;
+        col.classList.add('is-col--moving');
+        board.classList.add('is-board--carrying-col');
+      }, 0);
     });
     board.addEventListener('dragend', function () {
+      if (!carriedCol) return;
+      var was = carriedCol;
+      carriedCol = null;
       movingCol = null;
-      board.querySelectorAll('.is-col--moving').forEach(function (el) { el.classList.remove('is-col--moving'); });
-      clearCols();
+      was.classList.remove('is-col--moving');
+      board.classList.remove('is-board--carrying-col');
+      if (!colDropped) {
+        var tail = board.querySelector('[data-col-add]');
+        glideAside(colsNow(), function () { startCols.forEach(function (c) { board.insertBefore(c, tail); }); });
+      }
     });
-    var side = function (col, event) {
-      var box = col.getBoundingClientRect();
-      return event.clientX < box.left + box.width / 2 ? 'before' : 'after';
-    };
     board.addEventListener('dragover', function (event) {
-      if (!movingCol) return;
-      var col = event.target.closest && event.target.closest('.is-col[data-status]');
-      if (!col || col.getAttribute('data-status') === movingCol) return;
+      if (!movingCol || !carriedCol) return;
       event.preventDefault();
-      var where = 'is-col--' + side(col, event);
-      if (col.classList.contains(where)) return;
-      clearCols();
-      col.classList.add(where);
+      event.dataTransfer.dropEffect = 'move';
+      // The carried column goes before the first column whose middle is right of the pointer.
+      var x = event.clientX;
+      var cols = colsNow();
+      var next = null;
+      for (var i = 0; i < cols.length; i++) {
+        if (cols[i] === carriedCol) continue;
+        var box = layoutBox(cols[i]);
+        if (box.left + box.width / 2 > x) { next = cols[i]; break; }
+      }
+      var after = carriedCol.nextElementSibling;
+      while (after && !(after.classList.contains('is-col') && after.hasAttribute('data-status'))) after = after.nextElementSibling;
+      if (after === next) return;
+      var it = carriedCol;
+      glideAside(cols, function () { board.insertBefore(it, next || board.querySelector('[data-col-add]')); });
     });
     board.addEventListener('drop', function (event) {
-      if (!movingCol) return;
-      var col = event.target.closest && event.target.closest('.is-col[data-status]');
-      if (!col || col.getAttribute('data-status') === movingCol) return;
+      if (!movingCol || !carriedCol) return;
       event.preventDefault();
       event.stopPropagation();
-      var where = side(col, event);
-      clearCols();
-      var moved = statuses.splice(at(movingCol), 1)[0];
-      var j = at(col.getAttribute('data-status'));
-      statuses.splice(where === 'after' ? j + 1 : j, 0, moved);
+      colDropped = true;
+      var now = shownIds();
+      var before = startCols.map(function (c) { return c.getAttribute('data-status'); });
       movingCol = null;
+      if (now.join() === before.join()) return;
+      // The shown columns take their new order in the places they held; hidden ones stay put.
+      var byId = {};
+      statuses.forEach(function (st) { byId[st.id] = st; });
+      var k = 0;
+      statuses = statuses.map(function (st) { return before.indexOf(st.id) >= 0 ? byId[now[k++]] : st; });
       save();
     });
   }
+
+  // The New issue tile at the foot of a column opens a name field in place: Enter adds the issue
+  // to that column, and the field opens again for the next one; Escape, or leaving it empty,
+  // closes it.
+  var QUICK = 'hw-quick-col';
+  var openQuick = function (tile) {
+    var form = tile.nextElementSibling;
+    if (!form || !form.hasAttribute('data-col-quick')) return;
+    tile.hidden = true;
+    form.hidden = false;
+    var field = form.querySelector('textarea');
+    field.focus();
+    form.scrollIntoView({ block: 'nearest' });
+  };
+  var closeQuick = function (form) {
+    if (form.hidden) return;
+    form.hidden = true;
+    form.previousElementSibling.hidden = false;
+    try { sessionStorage.removeItem(QUICK); } catch (e) {}
+  };
+  document.querySelectorAll('[data-col-quick]').forEach(function (form) {
+    var field = form.querySelector('textarea');
+    var tile = form.previousElementSibling;
+    tile.addEventListener('click', function () { openQuick(tile); });
+    form.addEventListener('submit', function (event) {
+      if (!field.value.trim()) { event.preventDefault(); return; }
+      try { sessionStorage.setItem(QUICK, form.querySelector('input[name="statusId"]').value); } catch (e) {}
+    });
+    field.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        if (form.requestSubmit) form.requestSubmit(); else form.submit();
+      }
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeQuick(form); }
+    });
+    form.querySelector('[data-quick-close]').addEventListener('click', function () { closeQuick(form); });
+    field.addEventListener('blur', function () {
+      setTimeout(function () { if (!field.value.trim() && !form.contains(document.activeElement)) closeQuick(form); }, 120);
+    });
+  });
+  try {
+    var again = sessionStorage.getItem(QUICK);
+    if (again) {
+      sessionStorage.removeItem(QUICK);
+      var stay = document.querySelector('.is-col[data-status="' + again + '"] [data-col-new]');
+      if (stay) openQuick(stay);
+    }
+  } catch (e) {}
 })();
 `;
