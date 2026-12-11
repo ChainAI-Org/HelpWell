@@ -76,6 +76,28 @@ export const MAX_ISSUE_STATUSES = 20;
 /** `#ACME-12` in a description: a link to another issue. */
 export const ISSUE_REF = /#([A-Z][A-Z0-9]{0,9}-\d{1,7})\b/g;
 
+/**
+ * How `@Name` tags read in text: typed with @ in a description or comment, for one of `names`
+ * (longest first, so "Sam Rivera" wins over "Sam"). Null when there is nobody to tag.
+ */
+export function personTagPattern(names: string[]): RegExp | null {
+  const known = [...new Set(names.map((n) => n.trim()).filter(Boolean))].sort(
+    (a, b) => b.length - a.length,
+  );
+  if (!known.length) return null;
+  const escaped = known.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(`(^|[^\\w@])@(${escaped.join('|')})(?![\\w])`, 'g');
+}
+
+/**
+ * Text with each tag as just the name, for places outside the team: GitHub, where `@Name`
+ * would ping a GitHub user. Without the names, an @ before a capitalized name goes.
+ */
+export const untagged = (text: string, names?: string[]): string => {
+  const pattern = names ? personTagPattern(names) : /(^|[^\w@])@(?=[A-Z])/g;
+  return pattern ? text.replace(pattern, names ? '$1$2' : '$1') : text;
+};
+
 /** `ACME-12`: the prefix and the number. */
 export function issueKey(prefix: string, number: number): string {
   return `${prefix}-${number}`;

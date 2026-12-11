@@ -2,17 +2,21 @@
  * The Issues page's script (pages/issues.ts):
  * - a row opens its issue's panel when clicked anywhere but its checkbox;
  * - ticking rows shows the bulk bar (Combine into sub-issues, status, assign, merge);
- * - on the board, a card dragged to another column moves to that status;
+ * - on the board, a card is carried up or down its column or into another one
+ *   (which moves it to that status); the other cards glide aside to show where it
+ *   lands, and the board and list keep that order ("Your order");
  * - the board reaches the bottom of the window, and whoever sets up Issues
  *   renames a column by clicking its name, recolors it from its dot, drags it
  *   by its header to a new place, and adds, moves, closes or deletes columns
  *   from its three-dot menu (all through the Statuses form);
  * - a date or estimate saves when it changes;
  * - typing # in a description (or an issue ID box) lists matching issues, and
- *   picking one writes its ID, e.g. #ACME-12;
- * - in the list, a row dragged between two others takes that place (and the
- *   list keeps "Your order"), dropped on an issue it becomes a sub-issue, and a
- *   sub-issue dragged out to the top is its own issue again; rows glide to
+ *   picking one writes its ID, e.g. #ACME-12; typing @ in a description or
+ *   comment lists the people, and picking one writes @Name; while typing, a
+ *   known #ID shows as a purple chip and an @Name as a blue tag;
+ * - in the list, a carried row makes room for itself the same way and the list
+ *   keeps that order; held over the middle of an issue it becomes a sub-issue,
+ *   and a sub-issue carried out to the top is its own issue again; rows glide to
  *   their new places after the page comes back;
  * - an issue's sub-issues open out under it in the list;
  * - "Add an existing issue" finds issues by name or ID as you type;
@@ -72,41 +76,124 @@ export const ISSUES_JS = `
     if (save) save.style.display = 'none';
   });
 
+  // Where an element sits in the layout, leaving out any glide it is in the middle of.
+  function layoutBox(el) {
+    var box = el.getBoundingClientRect();
+    var t = getComputedStyle(el).transform;
+    var dy = 0;
+    if (t && t !== 'none' && window.DOMMatrixReadOnly) dy = new DOMMatrixReadOnly(t).m42;
+    return { top: box.top - dy, height: box.height };
+  }
+  // Moves things on the page, and every element in scope that changed place glides there from
+  // where it was, picking up from wherever an earlier glide had got to.
+  var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function glideAside(scope, change) {
+    var was = scope.map(function (el) { return el.getBoundingClientRect(); });
+    change();
+    scope.forEach(function (el) {
+      if (el.getAnimations) el.getAnimations().forEach(function (a) { if (a.id === 'glide-aside') a.cancel(); });
+    });
+    if (still || !document.documentElement.animate) return;
+    scope.forEach(function (el, i) {
+      if (!el.isConnected) return;
+      var now = el.getBoundingClientRect();
+      var dx = was[i].left - now.left;
+      var dy = was[i].top - now.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+      var glide = el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'translate(0,0)' }], { duration: 240, easing: 'cubic-bezier(.2,.7,.25,1)' });
+      glide.id = 'glide-aside';
+    });
+  }
+
+  // The board: a card is carried to a new place in its column or another one. While carried,
+  // the others move aside so the board shows where it will land; dropped, it stays there
+  // (another column changes its status) and the board and list keep that order.
   var move = document.getElementById('is-move');
   if (move) {
-    var dragged = null;
+    var carried = null;
+    var dropped = false;
+    var home = null;
+    var boardEl = document.querySelector('.is-board');
+    var allCards = function () { return Array.prototype.slice.call(boardEl.querySelectorAll('[data-card]')); };
+    var unmark = function () {
+      document.querySelectorAll('.is-col--over').forEach(function (col) { col.classList.remove('is-col--over'); });
+    };
     document.addEventListener('dragstart', function (event) {
       var card = event.target.closest && event.target.closest('[data-issue][draggable]');
       if (!card) return;
-      dragged = card;
-      card.classList.add('is-card--drag');
+      carried = card.closest('[data-card]') || card;
+      dropped = false;
+      home = { parent: carried.parentElement, next: carried.nextElementSibling };
       event.dataTransfer.effectAllowed = 'move';
       event.dataTransfer.setData('text/plain', card.getAttribute('data-issue'));
+      // After the browser has taken its picture of the card, its place shows as a soft slot.
+      var it = carried;
+      setTimeout(function () {
+        if (carried !== it) return;
+        it.classList.add('is-cardwrap--carried');
+        boardEl.classList.add('is-board--carrying');
+      }, 0);
     });
     document.addEventListener('dragend', function () {
-      if (dragged) dragged.classList.remove('is-card--drag');
-      dragged = null;
-      document.querySelectorAll('.is-col--over').forEach(function (col) { col.classList.remove('is-col--over'); });
+      if (!carried) return;
+      var was = carried;
+      carried = null;
+      was.classList.remove('is-cardwrap--carried');
+      boardEl.classList.remove('is-board--carrying');
+      unmark();
+      // Let go somewhere else: it glides back to where it was.
+      if (!dropped && home && was.parentElement) {
+        var spot = home;
+        glideAside(allCards(), function () { spot.parent.insertBefore(was, spot.next && spot.next.parentElement === spot.parent ? spot.next : null); });
+      }
     });
     document.addEventListener('dragover', function (event) {
       var col = event.target.closest && event.target.closest('[data-drop]');
-      if (!col || !dragged) return;
+      if (!col || !carried) return;
       event.preventDefault();
-      document.querySelectorAll('.is-col--over').forEach(function (other) { if (other !== col) other.classList.remove('is-col--over'); });
-      col.classList.add('is-col--over');
+      event.dataTransfer.dropEffect = 'move';
+      if (!col.classList.contains('is-col--over')) { unmark(); col.classList.add('is-col--over'); }
+      var stack = col.querySelector('.is-col__cards');
+      if (!stack) return;
+      // The carried card goes before the first card whose middle is below the pointer.
+      var y = event.clientY;
+      var next = null;
+      var cards = stack.querySelectorAll('[data-card]');
+      for (var i = 0; i < cards.length; i++) {
+        if (cards[i] === carried) continue;
+        var box = layoutBox(cards[i]);
+        if (box.top + box.height / 2 > y) { next = cards[i]; break; }
+      }
+      var after = carried.nextElementSibling;
+      while (after && !after.hasAttribute('data-card')) after = after.nextElementSibling;
+      if (carried.parentElement === stack && after === next) return;
+      var it = carried;
+      glideAside(allCards(), function () {
+        if (next) stack.insertBefore(it, next);
+        else stack.appendChild(it);
+      });
     });
     document.addEventListener('drop', function (event) {
       var col = event.target.closest && event.target.closest('[data-drop]');
-      if (!col || !dragged) return;
+      if (!col || !carried) return;
       event.preventDefault();
-      var from = dragged.closest('[data-drop]');
-      if (from === col) return;
-      col.querySelector('.is-col__cards').appendChild(dragged);
-      var empty = col.querySelector('.is-col__empty');
-      if (empty) empty.remove();
-      move.elements.id.value = dragged.getAttribute('data-issue');
-      move.elements.statusId.value = col.getAttribute('data-status');
-      move.submit();
+      dropped = true;
+      unmark();
+      var id = carried.getAttribute('data-card');
+      var fields = new URLSearchParams();
+      // The board as it shows now, column by column: the new order.
+      allCards().forEach(function (card) { fields.append('ids', card.getAttribute('data-card')); });
+      fields.append('moved', id);
+      var statusId = col.getAttribute('data-status');
+      if (carried.getAttribute('data-from') !== statusId) fields.append('statusId', statusId);
+      var back = new URL(move.elements.back.value, window.location.href);
+      back.searchParams.set('sort', 'manual');
+      fields.append('back', back.pathname + back.search);
+      keepSort('manual');
+      try { sessionStorage.setItem(GLIDE, JSON.stringify(rowsNow())); } catch (e) {}
+      fetch(move.action.replace(/\\/move$/, '/order'), { method: 'POST', credentials: 'same-origin', body: fields, redirect: 'follow' })
+        .then(function (response) { window.location.href = response.url || window.location.href; })
+        .catch(function () { window.location.reload(); });
     });
   }
 
@@ -252,8 +339,16 @@ export const ISSUES_JS = `
   var GLIDE = 'hw-issue-glide';
   function rowsNow() {
     var out = {};
-    document.querySelectorAll('tr[data-issue-row]').forEach(function (row) {
-      if (!row.hidden) out[row.getAttribute('data-issue-row')] = row.getBoundingClientRect().top + window.scrollY;
+    document.querySelectorAll('tr[data-issue-row], [data-card]').forEach(function (row) {
+      if (row.hidden) return;
+      var box = row.getBoundingClientRect();
+      // Where it rests, leaving out a glide it is in the middle of.
+      var t = getComputedStyle(row).transform;
+      var m = t && t !== 'none' && window.DOMMatrixReadOnly ? new DOMMatrixReadOnly(t) : null;
+      out[row.getAttribute('data-issue-row') || row.getAttribute('data-card')] = {
+        x: box.left + window.scrollX - (m ? m.m41 : 0),
+        y: box.top + window.scrollY - (m ? m.m42 : 0)
+      };
     });
     return out;
   }
@@ -264,124 +359,163 @@ export const ISSUES_JS = `
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     var now = rowsNow();
     Object.keys(now).forEach(function (id) {
-      var row = document.querySelector('tr[data-issue-row="' + id + '"]');
+      var row = document.querySelector('tr[data-issue-row="' + id + '"], [data-card="' + id + '"]');
       if (!row) return;
-      if (was[id] === undefined) {
+      if (was[id] === undefined || typeof was[id] !== 'object') {
         row.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-in-out' });
         return;
       }
-      var dy = was[id] - now[id];
-      if (Math.abs(dy) < 1) return;
-      row.animate([{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }], { duration: 360, easing: 'cubic-bezier(.22,.61,.36,1)' });
+      var dx = was[id].x - now[id].x;
+      var dy = was[id].y - now[id].y;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+      row.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], { duration: 360, easing: 'cubic-bezier(.22,.61,.36,1)' });
     });
   })();
 
-  // Dragging rows in the list.
+  // Dragging rows in the list. While a row is carried the others make room for it, so the list
+  // shows where it will land; dropped, it stays there (and the list keeps "Your order"). Held
+  // over the middle of an issue, it becomes that issue's sub-issue; among an issue's sub-issues
+  // it joins them; a sub-issue carried out to the top is its own issue again.
   var listBox = document.querySelector('[data-issue-order]');
   if (listBox) {
     var table = listBox.querySelector('table');
-    var dragging = null;
+    var body = table.querySelector('tbody') || table;
+    var carriedRow = null;
+    var rowDropped = false;
     var order = listBox.getAttribute('data-issue-order');
-    var info = function (row) {
-      var parent = row.getAttribute('data-parent');
-      return {
-        id: row.getAttribute('data-issue-row'),
-        parent: parent,
-        carries: !parent && document.querySelector('tr[data-parent="' + row.getAttribute('data-issue-row') + '"]') !== null
-      };
+    var rows = function () { return Array.prototype.slice.call(body.querySelectorAll('tr[data-issue-row]')); };
+    var shownRows = function () { return rows().filter(function (r) { return !r.hidden; }); };
+    var isSub = function (row) { return Boolean(row && row.hasAttribute('data-parent')); };
+    var carries = function (row) {
+      return !isSub(row) && body.querySelector('tr[data-parent="' + row.getAttribute('data-issue-row') + '"]') !== null;
     };
-    var clear = function () {
-      table.querySelectorAll('.drop-before, .drop-after, .drop-into').forEach(function (row) {
-        row.classList.remove('drop-before', 'drop-after', 'drop-into');
+    var clearInto = function () {
+      table.querySelectorAll('.drop-into').forEach(function (row) { row.classList.remove('drop-into'); });
+    };
+    /** The next row that shows, after this one (and after the carried row). */
+    var nextShown = function (row) {
+      var el = row.nextElementSibling;
+      while (el && (el.hidden || el === carriedRow)) el = el.nextElementSibling;
+      return el;
+    };
+    /** Puts the carried row before ref, under parent (or at the top level). */
+    var moveTo = function (ref, parent) {
+      var row = carriedRow;
+      if (nextShown(row) === ref && row.nextElementSibling === ref && (row.getAttribute('data-parent') || null) === parent) return;
+      glideAside(shownRows(), function () {
+        body.insertBefore(row, ref);
+        if (parent) { row.setAttribute('data-parent', parent); row.classList.add('is-row--sub'); }
+        else { row.removeAttribute('data-parent'); row.classList.remove('is-row--sub'); }
       });
-    };
-    var opened = function (id) {
-      var button = document.querySelector('[data-issue-expand="' + id + '"]');
-      return button && button.getAttribute('aria-expanded') === 'true';
-    };
-    var zoneOf = function (row, y) {
-      if (!dragging) return null;
-      var moved = info(dragging);
-      var target = info(row);
-      if (moved.id === target.id) return null;
-      var box = row.getBoundingClientRect();
-      var at = (y - box.top) / Math.max(1, box.height);
-      if (target.parent) return moved.carries ? null : at < 0.5 ? 'before' : 'after';
-      var canNest = !moved.carries && moved.parent !== target.id;
-      var open = opened(target.id);
-      if (canNest && at > 0.3 && (open || at < 0.7)) return 'into';
-      // Under an open issue come its sub-issues, so "after" it has no place to show.
-      if (open) return at < 0.5 ? 'before' : null;
-      return at < 0.5 ? 'before' : 'after';
     };
     var send = function (fields) {
-      var body = new URLSearchParams();
+      var data = new URLSearchParams();
       Object.keys(fields).forEach(function (key) {
-        [].concat(fields[key]).forEach(function (value) { body.append(key, value); });
+        [].concat(fields[key]).forEach(function (value) { data.append(key, value); });
       });
       try { sessionStorage.setItem(GLIDE, JSON.stringify(rowsNow())); } catch (e) {}
-      return fetch(order, {
-        method: 'POST',
-        credentials: 'same-origin',
-        body: body,
-        redirect: 'follow'
-      }).then(function (response) { window.location.href = response.url || window.location.href; })
+      return fetch(order, { method: 'POST', credentials: 'same-origin', body: data, redirect: 'follow' })
+        .then(function (response) { window.location.href = response.url || window.location.href; })
         .catch(function () { window.location.reload(); });
     };
-    var drop = function (row, zone) {
-      var moved = info(dragging);
-      var target = info(row);
-      if (zone === 'into') {
-        try { sessionStorage.setItem('hw-issue-open-' + target.id, '1'); } catch (e) {}
-        // It goes last among that issue's sub-issues.
-        var under = [];
-        table.querySelectorAll('tr[data-parent="' + target.id + '"]').forEach(function (r) { under.push(r.getAttribute('data-issue-row')); });
-        under.push(moved.id);
-        return send({ ids: under, parentId: target.id, moved: moved.id });
-      }
-      var level = target.parent
-        ? table.querySelectorAll('tr[data-parent="' + target.parent + '"]')
-        : table.querySelectorAll('tr[data-issue-row]:not([data-parent])');
-      var ids = [];
-      level.forEach(function (r) { var id = r.getAttribute('data-issue-row'); if (id !== moved.id) ids.push(id); });
-      ids.splice(ids.indexOf(target.id) + (zone === 'after' ? 1 : 0), 0, moved.id);
-      if (!target.parent) keepSort('manual');
-      return send({ ids: ids, parentId: target.parent || '', moved: moved.id });
-    };
+    var home = null;
     table.addEventListener('dragstart', function (event) {
       var row = event.target.closest && event.target.closest('tr[draggable="true"]');
       if (!row) return;
-      dragging = row;
+      carriedRow = row;
+      rowDropped = false;
+      home = { parent: row.getAttribute('data-parent'), ids: levelIds(row.getAttribute('data-parent')) };
       event.dataTransfer.effectAllowed = 'move';
       event.dataTransfer.setData('text/plain', row.getAttribute('data-issue-row'));
-      setTimeout(function () { row.classList.add('is-row--dragging'); }, 0);
-      table.classList.add('is-dragging');
+      // After the browser has taken its picture of the row. An open issue's sub-issues go with
+      // it, so they fold away while it is carried.
+      setTimeout(function () {
+        if (carriedRow !== row) return;
+        row.classList.add('is-row--dragging');
+        table.classList.add('is-dragging');
+        var subs = body.querySelectorAll('tr[data-parent="' + row.getAttribute('data-issue-row') + '"]:not([hidden])');
+        if (subs.length) glideAside(shownRows(), function () { subs.forEach(function (r) { r.hidden = true; r.setAttribute('data-folded', ''); }); });
+      }, 0);
     });
     table.addEventListener('dragend', function () {
-      if (dragging) dragging.classList.remove('is-row--dragging');
-      dragging = null;
+      var was = carriedRow;
+      if (!was) return;
+      carriedRow = null;
+      was.classList.remove('is-row--dragging');
       table.classList.remove('is-dragging');
-      clear();
+      clearInto();
+      // Let go somewhere else: the list comes back as it was.
+      if (!rowDropped) window.location.reload();
     });
     table.addEventListener('dragover', function (event) {
-      var row = event.target.closest && event.target.closest('tr[data-issue-row]');
-      if (!row || !dragging) return;
-      var zone = zoneOf(row, event.clientY);
-      if (!zone) { clear(); return; }
+      if (!carriedRow) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
-      if (row.classList.contains('drop-' + zone)) return;
-      clear();
-      row.classList.add('drop-' + zone);
-    });
-    table.addEventListener('drop', function (event) {
       var row = event.target.closest && event.target.closest('tr[data-issue-row]');
-      if (!row || !dragging) return;
-      var zone = zoneOf(row, event.clientY);
-      if (!zone) return;
+      if (!row || row === carriedRow) { clearInto(); return; }
+      var moved = carriedRow;
+      var big = carries(moved);
+      var box = layoutBox(row);
+      var at = (event.clientY - box.top) / Math.max(1, box.height);
+      var targetSub = isSub(row);
+      var id = row.getAttribute('data-issue-row');
+      var canNest = !targetSub && !big && moved.getAttribute('data-parent') !== id;
+      if (canNest && at > 0.3 && at < 0.7) {
+        if (row.classList.contains('drop-into')) return;
+        clearInto();
+        row.classList.add('drop-into');
+        return;
+      }
+      clearInto();
+      if (at < 0.5) {
+        // Before a sub-issue is among its parent's sub-issues.
+        if (targetSub && big) return;
+        return moveTo(row, targetSub ? row.getAttribute('data-parent') : null);
+      }
+      // After an issue whose sub-issues show is first among them.
+      var next = nextShown(row);
+      var parent = targetSub ? row.getAttribute('data-parent') : isSub(next) ? id : null;
+      if (parent && big) return;
+      moveTo(next, parent);
+    });
+    /** One level of the list, as it shows now: the top, or one issue's sub-issues. */
+    var levelIds = function (parent) {
+      return rows()
+        .filter(function (r) { return parent ? r.getAttribute('data-parent') === parent : !isSub(r); })
+        .map(function (r) { return r.getAttribute('data-issue-row'); });
+    };
+    table.addEventListener('drop', function (event) {
+      if (!carriedRow) return;
       event.preventDefault();
-      clear();
-      drop(row, zone);
+      rowDropped = true;
+      var moved = carriedRow.getAttribute('data-issue-row');
+      var into = table.querySelector('.drop-into');
+      clearInto();
+      if (into) {
+        var target = into.getAttribute('data-issue-row');
+        try { sessionStorage.setItem('hw-issue-open-' + target, '1'); } catch (e) {}
+        // It goes last among that issue's sub-issues.
+        var under = levelIds(target).filter(function (x) { return x !== moved; });
+        under.push(moved);
+        return send({ ids: under, parentId: target, moved: moved });
+      }
+      var parent = carriedRow.getAttribute('data-parent') || null;
+      var ids = levelIds(parent);
+      // Put down where it was picked up: nothing changes.
+      if (parent === home.parent && ids.join() === home.ids.join()) {
+        var it = carriedRow;
+        glideAside(rows(), function () {
+          body.querySelectorAll('tr[data-folded]').forEach(function (r) { r.hidden = false; r.removeAttribute('data-folded'); });
+          // A folded issue's sub-issues come back right under it.
+          var after = it;
+          body.querySelectorAll('tr[data-parent="' + moved + '"]').forEach(function (r) { after.after(r); after = r; });
+        });
+        return;
+      }
+      if (parent) {
+        try { sessionStorage.setItem('hw-issue-open-' + parent, '1'); } catch (e) {}
+      } else keepSort('manual');
+      send({ ids: ids, parentId: parent || '', moved: moved });
     });
   }
 
@@ -504,18 +638,27 @@ export const ISSUES_JS = `
     });
   });
 
-  // # to link an issue.
+  // # to link an issue, @ to tag someone.
   if (!api || !window.fetch) return;
+  var pageEl = document.querySelector('.is-page');
+  var people = [];
+  try { people = JSON.parse((pageEl && pageEl.getAttribute('data-people')) || '[]'); } catch (e) {}
   var menu = null;
   var active = -1;
   var timer = null;
   function closeMenu() { if (menu) menu.remove(); menu = null; active = -1; }
+  function initials(name) {
+    return name.split(/s+/).filter(Boolean).slice(0, 2).map(function (w) { return w[0].toUpperCase(); }).join('') || '?';
+  }
   function tokenAt(field) {
     // "Add an existing issue": the whole box is the search, by name or ID.
     if (field.hasAttribute('data-issue-find')) return { start: 0, text: field.value.replace(/^#/, ''), whole: true };
     var upto = field.value.slice(0, field.selectionStart);
     var match = /(^|[\\s(,])#([A-Za-z0-9-]{0,20})$/.exec(upto);
-    return match ? { start: upto.length - match[2].length - 1, text: match[2] } : null;
+    if (match) return { start: upto.length - match[2].length - 1, text: match[2] };
+    // @ tags someone, in a description or comment.
+    var tag = field.tagName === 'TEXTAREA' && people.length && /(^|[\\s(,])@([^\\s@#]{0,30})$/.exec(upto);
+    return tag ? { start: upto.length - tag[2].length - 1, text: tag[2], person: true } : null;
   }
   function pick(field, item) {
     var token = tokenAt(field);
@@ -528,12 +671,13 @@ export const ISSUES_JS = `
     }
     var before = field.value.slice(0, token.start);
     var after = field.value.slice(field.selectionStart);
-    var insert = '#' + item.key + ' ';
+    var insert = (item.person ? '@' + item.title : '#' + item.key) + ' ';
     field.value = before + insert + after;
     var at = before.length + insert.length;
     field.setSelectionRange(at, at);
     field.focus();
     closeMenu();
+    field.dispatchEvent(new Event('input', { bubbles: true }));
   }
   function show(field, items) {
     closeMenu();
@@ -545,7 +689,7 @@ export const ISSUES_JS = `
       var li = document.createElement('li');
       li.setAttribute('role', 'option');
       var key = document.createElement('span');
-      key.className = 'is-key';
+      key.className = item.person ? 'is-who__dot' : 'is-key';
       key.textContent = item.key;
       var title = document.createElement('span');
       title.textContent = item.title;
@@ -565,6 +709,15 @@ export const ISSUES_JS = `
   function search(field) {
     var token = tokenAt(field);
     if (!token) return closeMenu();
+    if (token.person) {
+      var q = token.text.toLowerCase();
+      var found = people
+        .filter(function (p) { return p.name.toLowerCase().split(/s+/).some(function (w) { return w.indexOf(q) === 0; }) || p.name.toLowerCase().indexOf(q) === 0; })
+        .slice(0, 8)
+        .map(function (p) { return { person: true, key: initials(p.name), title: p.name }; });
+      if (found.length) show(field, found); else closeMenu();
+      return;
+    }
     clearTimeout(timer);
     timer = setTimeout(function () {
       var url = api + '/admin/issues/search?q=' + encodeURIComponent(token.text) +
@@ -572,7 +725,11 @@ export const ISSUES_JS = `
         (field.hasAttribute('data-free') ? '&free=1' : '');
       fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' } })
         .then(function (response) { return response.ok ? response.json() : { issues: [] }; })
-        .then(function (data) { if (document.activeElement === field) show(field, data.issues || []); })
+        .then(function (data) {
+          // Still typing that same #ID (not something since): its matches show.
+          var now = tokenAt(field);
+          if (document.activeElement === field && now && !now.person && now.text === token.text) show(field, data.issues || []);
+        })
         .catch(function () {});
     }, 120);
   }
@@ -597,6 +754,105 @@ export const ISSUES_JS = `
   document.addEventListener('focusout', function (event) {
     if (event.target.matches && event.target.matches('[data-issue-mentions]')) setTimeout(closeMenu, 150);
   });
+  // While typing, a known #ID shows as a purple chip and an @Name as a blue tag. The text is
+  // drawn again on a copy laid exactly over the box, whose own text is see-through (its caret
+  // and selection are not), so the box still edits plainly. Each #ID is looked up once.
+  var known = {};
+  var namesByLength = people.map(function (p) { return p.name; }).filter(Boolean).sort(function (a, b) { return b.length - a.length; });
+  function escapeHtml(text) {
+    return text.replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
+  }
+  function lookUp(key, field) {
+    if (known[key] !== undefined) return;
+    known[key] = 'asking';
+    fetch(api + '/admin/issues/search?q=' + encodeURIComponent(key), { credentials: 'same-origin', headers: { accept: 'application/json' } })
+      .then(function (response) { return response.ok ? response.json() : { issues: [] }; })
+      .then(function (data) {
+        known[key] = (data.issues || []).some(function (i) { return i.key === key; });
+        paint(field);
+      })
+      .catch(function () { known[key] = false; });
+  }
+  function marked(field) {
+    var text = field.value;
+    var out = '';
+    var i = 0;
+    var ref = /#([A-Z][A-Z0-9]{0,9}-\\d{1,7})\\b/y;
+    while (i < text.length) {
+      var c = text[i];
+      var before = i === 0 ? '' : text[i - 1];
+      var boundary = !before || !/[\\w@#]/.test(before);
+      if (c === '#' && boundary) {
+        ref.lastIndex = i;
+        var m = ref.exec(text);
+        // The one being typed lights up once finished.
+        if (m && !(field === document.activeElement && field.selectionStart === i + m[0].length && i + m[0].length === text.length)) {
+          lookUp(m[1], field);
+          if (known[m[1]] === true) {
+            out += '<mark class="hw-hl__ref">' + escapeHtml(m[0]) + '</mark>';
+            i += m[0].length;
+            continue;
+          }
+        }
+      }
+      if (c === '@' && boundary) {
+        var name = null;
+        for (var n = 0; n < namesByLength.length; n++) {
+          var candidate = namesByLength[n];
+          if (text.substr(i + 1, candidate.length) === candidate && !/\\w/.test(text.charAt(i + 1 + candidate.length) || ' ')) { name = candidate; break; }
+        }
+        if (name) {
+          out += '<mark class="hw-hl__tag">' + escapeHtml('@' + name) + '</mark>';
+          i += name.length + 1;
+          continue;
+        }
+      }
+      out += escapeHtml(c);
+      i++;
+    }
+    // A last line break still takes a line.
+    return out + (text.slice(-1) === '\\n' ? ' ' : '');
+  }
+  function paint(field) {
+    var back = field.__hwBack;
+    if (!back) return;
+    var style = getComputedStyle(field);
+    ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'lineHeight', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'textIndent', 'tabSize', 'borderRadius'].forEach(function (prop) {
+      back.style[prop] = style[prop];
+    });
+    var bl = parseFloat(style.borderLeftWidth) || 0;
+    var bt = parseFloat(style.borderTopWidth) || 0;
+    back.style.left = (field.offsetLeft + bl) + 'px';
+    back.style.top = (field.offsetTop + bt) + 'px';
+    back.style.width = field.clientWidth + 'px';
+    back.style.height = field.clientHeight + 'px';
+    back.style.boxSizing = 'border-box';
+    back.innerHTML = marked(field);
+    back.scrollTop = field.scrollTop;
+  }
+  function highlight(field) {
+    if (field.__hwBack || !field.parentNode) return;
+    var wrap = document.createElement('div');
+    wrap.className = 'hw-hl';
+    var back = document.createElement('div');
+    back.className = 'hw-hl__back';
+    back.setAttribute('aria-hidden', 'true');
+    field.parentNode.insertBefore(wrap, field);
+    wrap.appendChild(back);
+    wrap.appendChild(field);
+    field.classList.add('hw-hl__field');
+    field.__hwBack = back;
+    var again = function () { paint(field); };
+    field.addEventListener('input', again);
+    field.addEventListener('focus', again);
+    field.addEventListener('blur', again);
+    field.addEventListener('keyup', again);
+    field.addEventListener('scroll', function () { back.scrollTop = field.scrollTop; });
+    if (window.ResizeObserver) new ResizeObserver(again).observe(field);
+    paint(field);
+  }
+  document.querySelectorAll('textarea[data-issue-mentions]').forEach(highlight);
+
   // The board reaches the bottom of the window, so its scrollbar sits there.
   var board = document.querySelector('.is-board');
   if (board) board.style.setProperty('--board-top', Math.round(board.getBoundingClientRect().top + window.scrollY) + 'px');

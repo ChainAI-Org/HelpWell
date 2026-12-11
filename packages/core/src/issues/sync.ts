@@ -38,7 +38,13 @@ import {
   setGithubProjectStatus,
   updateGithubIssue,
 } from './github.js';
-import { firstFrame, IGNORED_ISSUE_STATUS, ISSUE_KIND_LABELS, repositoryName } from './model.js';
+import {
+  firstFrame,
+  IGNORED_ISSUE_STATUS,
+  ISSUE_KIND_LABELS,
+  repositoryName,
+  untagged,
+} from './model.js';
 
 export interface IssueSyncOptions {
   settings: IssueSettings;
@@ -57,7 +63,7 @@ export function issueRepository(settings: IssueSettings, fallback?: string): str
 /** What the GitHub issue says. */
 export function githubIssueBody(issue: IssueDetail, link: string | null): string {
   const lines: string[] = [];
-  if (issue.description) lines.push(issue.description, '');
+  if (issue.description) lines.push(untagged(issue.description), '');
   if (issue.origin === 'captured' && issue.message) {
     lines.push('### Error', '', '```', issue.message.slice(0, 1000), '```', '');
     const stack = typeof issue.detail.stack === 'string' ? issue.detail.stack : '';

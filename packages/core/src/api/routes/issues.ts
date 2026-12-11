@@ -207,7 +207,7 @@ export function issueRoutes(router: Router<RequestContext>): Router<RequestConte
     });
   });
 
-  // Dragging in the list: { ids, parentId?, moved? }, one level in its new order.
+  // Dragging in the list or on the board: { ids, parentId?, moved?, statusId? }, one level in its new order.
   router.post('/admin/issues/order', async ({ context }) => {
     requireAdmin(context);
     const body = await readJson<Record<string, unknown>>(context.request);
@@ -215,6 +215,7 @@ export function issueRoutes(router: Router<RequestContext>): Router<RequestConte
       ids: Array.isArray(body.ids) ? body.ids.map(String) : [],
       parentId: typeof body.parentId === 'string' ? body.parentId : null,
       moved: typeof body.moved === 'string' ? body.moved : null,
+      statusId: typeof body.statusId === 'string' ? body.statusId : null,
     });
     return json({ ok: true });
   });

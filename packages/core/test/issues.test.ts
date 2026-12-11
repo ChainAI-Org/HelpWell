@@ -377,6 +377,17 @@ describe('your order, from dragging', () => {
     await expect(orderIssues(db, { ids: [a, s1], parentId: c, moved: a })).rejects.toThrow(
       /sub-issues of its own/,
     );
+
+    // On the board: dropped in another column, it takes that status in the place shown.
+    const closed = (await listIssueStatuses(db)).find((s) => s.closed)!;
+    const every = async () =>
+      (await listIssues(db, { ...opts, sort: 'manual', status: 'all' })).map((i) => i.title);
+    await orderIssues(db, { ids: [b, c, a], moved: b, statusId: closed.id });
+    expect((await getIssue(db, b, opts))?.status.closed).toBe(true);
+    expect(await every()).toEqual(['Beta', 'Gamma', 'Alpha']);
+    // Completed any other way, an issue goes to the top of the order.
+    await updateIssue(db, a, { statusId: closed.id });
+    expect((await every())[0]).toBe('Alpha');
   });
 });
 

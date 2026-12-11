@@ -538,18 +538,26 @@ export async function issuesPost(
   }
 
   /* ------------------------------------------------------------ the board */
-  // Dragging a row in the list: one level in its new order, and the row that moved.
+  // Dragging a row in the list or a card on the board: one level in its new order, and the
+  // one that moved (on the board, into the column it was dropped in).
   if (rest[0] === 'order') {
+    const moved = value('moved') || null;
+    const statusId = value('statusId') || null;
+    const back = value('back') ? backTo(context, value('back')) : null;
     try {
+      if (moved && statusId) {
+        const change = await updateIssue(db, moved, { statusId });
+        if (change) await pushIssueChange(db, moved, change, sync);
+      }
       await orderIssues(db, {
         ids: form.getAll('ids').map(String),
         parentId: value('parentId') || null,
-        moved: value('moved') || null,
+        moved,
       });
     } catch (error) {
-      return fail(base, error);
+      return fail(back ?? base, error);
     }
-    return redirect(value('parentId') ? base : `${base}?sort=manual`);
+    return redirect(back ?? (value('parentId') ? base : `${base}?sort=manual`));
   }
 
   if (rest[0] === 'move') {

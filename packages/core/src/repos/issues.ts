@@ -1355,6 +1355,13 @@ export async function updateIssue(
       sets.push(
         status.closed ? sql`closed_at = COALESCE(closed_at, now())` : sql`closed_at = NULL`,
       );
+      // Just closed, it goes to the top of the team's own order: a completed card lands
+      // first. Sub-issues keep their place under their parent.
+      const was = statuses.find((s) => s.id === current.status_id);
+      if (status.closed && !was?.closed && !current.parent_id)
+        sets.push(
+          sql`sort_position = (SELECT COALESCE(MIN(o.sort_position), 0) - 1 FROM helpwell.issues o WHERE o.parent_id IS NULL)`,
+        );
       change.status = status;
       notes.push([
         'status',
@@ -1405,6 +1412,8 @@ export interface OrderIssuesInput {
   parentId?: string | null;
   /** The issue that was dragged: put under `parentId` (or out to the top) first. */
   moved?: string | null;
+  /** On the board, the column the dragged card was dropped in. */
+  statusId?: string | null;
 }
 
 /**
@@ -1428,6 +1437,7 @@ export async function orderIssues(db: Db, input: OrderIssuesInput): Promise<void
     )[0];
     if (!row) throw gone('That issue');
     if ((row.parent_id ?? null) !== parentId) await updateIssue(db, input.moved, { parentId });
+    if (input.statusId) await updateIssue(db, input.moved, { statusId: input.statusId });
   }
   await db.execute(sql`
     UPDATE helpwell.issues AS i SET sort_position = v.pos

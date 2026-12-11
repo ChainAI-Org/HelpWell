@@ -82,7 +82,11 @@ export const ISSUE_STYLES = `
 .is-col__empty { margin: 0; padding: 18px 6px; text-align: center; font-size: 12.5px; color: var(--hw-muted); }
 .is-card { display: grid; gap: 8px; padding: 12px 13px; border-radius: 13px; background: var(--hw-surface); border: 1px solid var(--hw-card-edge); box-shadow: 0 1px 2px #2c1d4a0d, 0 10px 22px -18px #2a1a4d55; color: var(--hw-ink); transition: transform .18s ease-in-out, box-shadow .18s ease-in-out; }
 .is-card:hover { transform: translateY(-1px); box-shadow: 0 2px 4px #2c1d4a12, 0 16px 30px -18px #2a1a4d66; }
-.is-card--drag { opacity: .55; }
+/* A carried card leaves a soft slot in its column's own shade; the others glide aside around it. */
+.is-cardwrap--carried .is-card { background: color-mix(in srgb, var(--c) 13%, transparent); border-color: transparent; box-shadow: inset 0 1px 4px color-mix(in srgb, var(--c) 24%, transparent); transform: none; }
+.is-cardwrap--carried .is-card > *, .is-cardwrap--carried .is-done-form { visibility: hidden; }
+.is-board--carrying .is-card * { pointer-events: none; }
+.is-board--carrying .is-card:hover { transform: none; }
 .is-card__top { display: flex; align-items: center; gap: 8px; }
 .is-card__top .is-kindicon { width: 22px; height: 22px; border-radius: 7px; }
 .is-card__title { font-weight: 600; font-size: 13.5px; line-height: 1.35; }
@@ -219,9 +223,8 @@ button.is-subcount svg { transition: transform .2s ease-in-out; }
 button.is-subcount[aria-expanded="true"] svg { transform: rotate(90deg); }
 .is-row[draggable="true"] { cursor: grab; }
 .is-table.is-dragging .is-row { cursor: grabbing; }
-.is-row.is-row--dragging { opacity: .45; }
-.is-row.drop-before > td { box-shadow: inset 0 2px 0 var(--hw-accent); }
-.is-row.drop-after > td { box-shadow: inset 0 -2px 0 var(--hw-accent); }
+.is-row.is-row--dragging { background: color-mix(in oklab, var(--hw-accent-soft) 80%, transparent); }
+.is-row.is-row--dragging > td { visibility: hidden; }
 .is-row.drop-into > td { background: color-mix(in oklab, var(--hw-accent-soft) 85%, transparent); }
 
 .is-new { display: grid; gap: 16px; max-width: 760px; }
@@ -267,6 +270,12 @@ button.is-subcount[aria-expanded="true"] svg { transform: rotate(90deg); }
   ${DARK} .is-status--pink { background: #3d1f30; color: #ff9ccc; }
   ${DARK} .is-status--teal { background: #123532; color: #7fdcd2; }
   ${DARK} .is-key { color: #c9b3ff; }
+  ${DARK} .is-col--closed .is-cardwrap:not(.is-cardwrap--carried) .is-card { background: color-mix(in srgb, var(--hw-surface) 70%, transparent); }
+  ${DARK} .is-col--closed .is-card__title { color: #8f899f; text-decoration-color: #6f6982; }
+  ${DARK} .is-col--closed .is-done[aria-pressed="true"] { background: #5d576e; border-color: #5d576e; }
+  ${DARK} .is-desc a[href^="#person-"] { background: #1b2c48; color: #7cb4ff; }
+  ${DARK} .hw-hl__back mark.hw-hl__ref { background: #2f2550; box-shadow: 0 0 0 2px #2f2550; color: #c9b3ff; }
+  ${DARK} .hw-hl__back mark.hw-hl__tag { background: #1b2c48; box-shadow: 0 0 0 2px #1b2c48; color: #7cb4ff; }
   ${DARK} .is-status--yellow { background: #393113; color: #f0d36a; }
   ${DARK} .is-status--indigo { background: #23244d; color: #b0b2ff; }
   ${DARK} .is-status--cyan { background: #123440; color: #7fd3ec; }
@@ -365,6 +374,26 @@ input.is-col__name { background: var(--hw-surface, #fff); box-shadow: inset 0 0 
 .is-done:hover { border-color: #16a34a; color: #16a34a; }
 .is-done[aria-pressed="true"] { background: #16a34a; border-color: #16a34a; color: #fff; }
 .is-cardwrap--done .is-card__title { color: var(--hw-muted); }
+/* A closed column's cards step back: grey check, a light title with a grey line through it,
+   grey badges. The look belongs to the column, so a card carried out of it is itself again. */
+.is-col--closed .is-cardwrap:not(.is-cardwrap--carried) .is-card { background: color-mix(in srgb, var(--hw-surface) 72%, transparent); box-shadow: 0 1px 2px #2c1d4a0a; border-color: transparent; }
+.is-col--closed .is-cardwrap:not(.is-cardwrap--carried) .is-card:hover { background: var(--hw-surface); }
+.is-col--closed .is-card__title { font-weight: 450; color: #8a8599; text-decoration: line-through; text-decoration-color: #a8a3b6; text-decoration-thickness: 1.5px; }
+.is-col--closed .is-card__top, .is-col--closed .is-card__foot { filter: grayscale(1); opacity: .6; }
+.is-col--closed .is-done[aria-pressed="true"] { background: #b3aec0; border-color: #b3aec0; }
+.is-col--closed .is-done[aria-pressed="true"]:hover { background: #9c97ab; border-color: #9c97ab; color: #fff; }
+/* Someone tagged with @ in a description or comment. */
+.is-desc a[href^="#person-"] { padding: 1px 5px; border-radius: 6px; background: #e7f0fe; color: #1d6fe0; font-weight: 600; white-space: nowrap; text-decoration: none; pointer-events: none; }
+/* While typing: a known #ID is a purple chip and an @Name a blue tag, drawn on a copy of the
+   text laid exactly over the box (whose own text is see-through; its caret and selection show). */
+.hw-hl { position: relative; }
+.hw-hl__back { position: absolute; z-index: 2; overflow: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; color: var(--hw-ink); }
+.hw-hl__back mark { border-radius: 5px; }
+.hw-hl__back mark.hw-hl__ref { background: #f0eafe; box-shadow: 0 0 0 2px #f0eafe; color: #6a2fd6; }
+.hw-hl__back mark.hw-hl__tag { background: #e7f0fe; box-shadow: 0 0 0 2px #e7f0fe; color: #1d6fe0; }
+.hw-hl > textarea.hw-hl__field { position: relative; z-index: 1; color: transparent; caret-color: var(--hw-ink); }
+textarea.hw-hl__field::placeholder { color: var(--hw-muted); }
+textarea.hw-hl__field::selection { color: transparent; background: color-mix(in oklab, var(--hw-accent) 26%, transparent); }
 
 /* The panel's resize grip, on its left edge. */
 .is-panel { position: sticky; }

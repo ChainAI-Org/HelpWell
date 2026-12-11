@@ -19,7 +19,12 @@ import type {
   IssueSummary,
   RoadmapSummary,
 } from '@helpwell/core/repos';
-import { ISSUE_KIND_LABELS, ISSUE_REF, type IssueKind } from '@helpwell/core/repos';
+import {
+  ISSUE_KIND_LABELS,
+  ISSUE_REF,
+  type IssueKind,
+  personTagPattern,
+} from '@helpwell/core/repos';
 import type { Settings } from '@helpwell/core/settings';
 import { html, icon, join, type RawHtml, raw, renderMarkdown, safeHref } from '@helpwell/ui';
 import { clientScript } from '../client/index.js';
@@ -291,7 +296,7 @@ export function issuesPage(context: DashboardContext, data: IssuesPageData): Raw
       })
     : null;
 
-  return html`<div class="is-page${panel ? ' is-page--panel' : ''}${filters.view === 'board' ? ' is-page--board' : ''}"${data.arrive ? raw(` data-arrive="${data.arrive}"`) : null}>
+  return html`<div class="is-page${panel ? ' is-page--panel' : ''}${filters.view === 'board' ? ' is-page--board' : ''}"${data.arrive ? raw(` data-arrive="${data.arrive}"`) : null} data-people="${JSON.stringify(data.people.map(({ id, name }) => ({ id, name })))}">
   <div class="is-main">
     ${data.errorText ? notice('bad', data.errorText) : data.noticeText ? notice('good', data.noticeText) : null}
     ${chipRow}
@@ -440,13 +445,15 @@ function board(context: DashboardContext, data: IssuesPageData): RawHtml {
   }>
   ${join(
     shown.map((status) => {
-      // A closed column shows what was closed last at the top.
+      // A closed column shows what was closed last at the top, unless the team keeps its own
+      // order (where a just-closed issue goes first anyway).
+      const mine = data.filters.sort === 'manual';
       const cards = data.issues
         .filter((i) => i.statusId === status.id)
         .sort((a, b) =>
-          status.closed ? (b.closedAt?.getTime() ?? 0) - (a.closedAt?.getTime() ?? 0) : 0,
+          status.closed && !mine ? (b.closedAt?.getTime() ?? 0) - (a.closedAt?.getTime() ?? 0) : 0,
         );
-      return html`<section class="is-col" data-color="${status.color}" data-status="${status.id}"${edit ? raw(' data-drop') : null} aria-label="${status.name}">
+      return html`<section class="is-col${status.closed ? ' is-col--closed' : ''}" data-color="${status.color}" data-status="${status.id}"${edit ? raw(' data-drop') : null} aria-label="${status.name}">
     ${columns ? columnHead(status, cards.length, shown, data.statuses) : html`<header class="is-col__head">${statusChip(status)}${roleBadge(status)}<span class="is-col__count">${String(cards.length)}</span></header>`}
     <div class="is-col__cards">
     ${
@@ -455,7 +462,7 @@ function board(context: DashboardContext, data: IssuesPageData): RawHtml {
             cards.map(
               (
                 issue,
-              ) => html`<div class="is-cardwrap${issue.status.closed ? ' is-cardwrap--done' : ''}" data-card="${issue.id}">
+              ) => html`<div class="is-cardwrap${issue.status.closed ? ' is-cardwrap--done' : ''}" data-card="${issue.id}" data-from="${issue.statusId}">
       <a class="is-card" href="${raw(safeHref(issuesHref(context, { ...data.filters, issue: issue.id })))}" data-issue="${issue.id}"${edit ? raw(' draggable="true"') : null}>
       <span class="is-card__top">${kindIcon(issue.kind)}<span class="is-key">${issue.key}</span>${issue.subIssueCount ? html`<span class="is-subcount">${raw(icon('layers', 12))}${String(issue.subIssueCount)}</span>` : null}</span>
       <span class="is-card__title">${issue.title}</span>
@@ -527,18 +534,28 @@ interface PanelOptions {
   filters: IssueFilters;
 }
 
-/** A description in Markdown, with `#ACME-12` turned into links to those issues. */
+/** A description in Markdown: `#ACME-12` links that issue and `@Name` tags one of `people`. */
 export function descriptionHtml(
   context: Pick<DashboardContext, 'basePath'>,
   issue: Pick<IssueDetail, 'description' | 'refs'>,
+  people: Pick<IssuePerson, 'id' | 'name'>[] = [],
 ): string {
+  const tags = personTagPattern(people.map((p) => p.name));
+  const idOf = new Map(people.map((p) => [p.name.trim(), p.id]));
   const byKey = new Map(issue.refs.map((ref) => [ref.key, ref]));
-  const linked = issue.description.replace(ISSUE_REF, (whole, key: string) => {
+  let linked = issue.description.replace(ISSUE_REF, (whole, key: string) => {
     const ref = byKey.get(key);
     return ref
       ? `[#${key}](${context.basePath}/issues?issue=${encodeURIComponent(ref.id)})`
       : whole;
   });
+  // A tagged person shows as their name in a blue tag.
+  if (tags)
+    linked = linked.replace(
+      tags,
+      (_, before: string, name: string) =>
+        `${before}[@${name}](#person-${encodeURIComponent(idOf.get(name) ?? '')})`,
+    );
   return renderMarkdown(linked).html;
 }
 
@@ -699,7 +716,7 @@ export function issuePanel(
     : html`<h2 class="is-panel__title">${issue.title}</h2>`;
 
   const shown = issue.description
-    ? html`<div class="is-desc hw-md">${raw(descriptionHtml(context, issue))}</div>`
+    ? html`<div class="is-desc hw-md">${raw(descriptionHtml(context, issue, options.people))}</div>`
     : null;
   // Click the text itself to edit it; links in it still open.
   const description = html`<section class="is-section">
@@ -709,7 +726,7 @@ export function issuePanel(
       ? html`<details class="is-edit is-edit--desc">
     <summary>${shown ?? html`<span class="is-desc__add">Add a description</span>`}<span class="db-sr">Edit the description</span></summary>
     <form method="post" action="${action}" class="is-edit__form" data-edit-desc>${hidden}<input type="hidden" name="action" value="update">
-      <textarea class="db-textarea" name="description" rows="7" data-issue-mentions data-except="${issue.id}" placeholder="What happens, what should happen. Type # to link another issue.">${issue.description}</textarea>
+      <textarea class="db-textarea" name="description" rows="7" data-issue-mentions data-except="${issue.id}" placeholder="What happens, what should happen. Type # to link another issue, @ to tag someone.">${issue.description}</textarea>
       <div class="is-edit__actions">${button('Save', { tone: 'primary' })}<button class="db-btn" type="button" data-edit-cancel>Cancel</button></div>
     </form></details>`
       : (shown ?? html`<p class="db-muted">No description yet.</p>`)
@@ -852,8 +869,9 @@ function commentHtml(
   context: Pick<DashboardContext, 'basePath'>,
   body: string,
   refs: IssueDetail['refs'],
+  people: Pick<IssuePerson, 'id' | 'name'>[],
 ): string {
-  return descriptionHtml(context, { description: body, refs });
+  return descriptionHtml(context, { description: body, refs }, people);
 }
 
 /**
@@ -875,7 +893,7 @@ function activitySection(
   ].sort((a, b) => b.at.getTime() - a.at.getTime());
   const box = options.edit
     ? html`<form method="post" action="${options.action}" class="is-comment-box">${options.hidden}<input type="hidden" name="action" value="comment">
-    <textarea class="db-textarea" name="body" rows="3" required maxlength="10000" data-issue-mentions data-except="${issue.id}" placeholder="Write a comment. Type # to link an issue."></textarea>
+    <textarea class="db-textarea" name="body" rows="3" required maxlength="10000" data-issue-mentions data-except="${issue.id}" placeholder="Write a comment. Type # to link an issue, @ to tag someone."></textarea>
     <div class="is-comment-box__foot">
       ${
         options.people.length
@@ -905,7 +923,7 @@ function activitySection(
           </div></details>`
             : null
         }</div>
-        <div class="is-hist__text hw-md is-desc">${raw(commentHtml(context, c.body, issue.refs))}</div>
+        <div class="is-hist__text hw-md is-desc">${raw(commentHtml(context, c.body, issue.refs, options.people))}</div>
       </div>
     </li>`;
     }
@@ -987,7 +1005,7 @@ export function newIssuePage(
   ${field('Title', html`<input class="db-input" name="title" value="${values.title}" maxlength="200" required autofocus placeholder="What is wrong, or what to do">`)}
   ${field(
     html`Description <span class="db-field__opt">(optional)</span>`,
-    html`<textarea class="db-textarea" name="description" rows="8" data-issue-mentions placeholder="Steps, what should happen, links. Type # to link another issue.">${values.description}</textarea>`,
+    html`<textarea class="db-textarea" name="description" rows="8" data-issue-mentions placeholder="Steps, what should happen, links. Type # to link another issue, @ to tag someone.">${values.description}</textarea>`,
     'Markdown works. #ID links another issue.',
   )}
   <div class="is-new__row">
