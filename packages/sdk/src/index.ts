@@ -183,4 +183,4 @@ export type {
   WebhookDelivery,
 } from './types.js';
 
-export const VERSION = '0.4.2';
+export const VERSION = '0.4.3';
