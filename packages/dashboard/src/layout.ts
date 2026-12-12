@@ -21,6 +21,7 @@ import {
   TOUCH_INPUT_STYLES,
 } from '@helpwell/ui';
 import { clientScript } from './client/index.js';
+import { type CloudOffers, cloudRailGroup } from './cloud-offers.js';
 import type { ContentMode } from './content-mode.js';
 import { dashboardStyles } from './styles.js';
 
@@ -76,6 +77,11 @@ export interface DashboardContext {
    * Links to these open in the host's whole window. Unset: the dashboard's own page.
    */
   pageLinks?: Partial<Record<NavKey | 'status', string>>;
+  /**
+   * The HelpWell Cloud previews (cloud-offers.ts) and what the person chose about them. Absent:
+   * none at all, as for a host that embeds the dashboard in its own app.
+   */
+  cloud?: CloudOffers;
 }
 
 /** A link to one of the dashboard's pages, or to the host's own screen for it. */
@@ -135,7 +141,9 @@ export type NavKey =
   | 'evals'
   | 'settings'
   | 'connections'
-  | 'webhooks';
+  | 'webhooks'
+  /** A HelpWell Cloud feature's preview (cloud-offers.ts); not a page of this package's own. */
+  | 'cloud';
 
 interface NavItem {
   key: NavKey;
@@ -285,7 +293,7 @@ ${
     : `<body>
 <a class="db-skip" href="#main">Skip to content</a>
 <div class="db-shell">
-${rail(context, nav).value}`
+${rail(context, nav, header.tab).value}`
 }
   <main id="main" class="db-main">
     ${topHeader(context, sectionHeader(context, nav, header))}
@@ -371,7 +379,7 @@ function langTag(locale: string | undefined): string {
   return /^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/.test(tag) ? tag : 'en';
 }
 
-function rail(context: DashboardContext, page: NavKey): RawHtml {
+function rail(context: DashboardContext, page: NavKey, tab?: string): RawHtml {
   const hidden = new Set(context.hiddenNav ?? []);
   const current = navParent(page);
   const groups = GROUPS.map((group) => ({
@@ -401,6 +409,7 @@ function rail(context: DashboardContext, page: NavKey): RawHtml {
           html`${group.title ? html`<div class="db-navgroup">${group.title}</div>` : null}${join(group.items.map(item))}`,
       ),
     )}
+    ${cloudRailGroup(context, page === 'cloud' ? (tab ?? null) : null)}
     <div hidden>${join(
       UNLISTED.filter((entry) => pageAllowed(context, entry.key)).map(
         (entry) =>

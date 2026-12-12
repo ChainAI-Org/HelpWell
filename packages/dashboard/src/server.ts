@@ -72,12 +72,14 @@ import {
   updateRoadmap,
 } from '@helpwell/core/repos';
 import { SettingsStore } from '@helpwell/core/settings';
-import { decodeSegments, mountPath, type RawHtml, stripMountPath } from '@helpwell/ui';
+import { decodeSegments, html, mountPath, type RawHtml, stripMountPath } from '@helpwell/ui';
 import { serveWebFont } from '@helpwell/ui/fonts';
 import { sql } from 'drizzle-orm';
 import { createAdminTokenGate } from './admin-token.js';
 import { knowledgePost, knowledgeScreen } from './articles.js';
 import { serveClientScript } from './client/index.js';
+import { cloudConversationNote, cloudSettingsCard } from './cloud-offers.js';
+import { cloudOffersFor, cloudPost, cloudScreen } from './cloud-routes.js';
 import { button, empty } from './components.js';
 import { byMode, type ContentMode } from './content-mode.js';
 import type { ImportJobs } from './import-jobs.js';
@@ -292,6 +294,16 @@ export interface DashboardConfig extends ModelConfig {
    * there is no form. See admin-token.ts.
    */
   adminToken?: string;
+  /**
+   * Show what HelpWell Cloud adds: a "HelpWell Cloud" group in the rail whose rows open a preview
+   * of each feature, a card on Get set up (with an optional sign-up for tips and updates by
+   * email), a card in Settings and a note on conversations the AI left unresolved. People can hide
+   * them in one click. On by default for a standalone dashboard, off for an embedded one; a host
+   * with its own plans (HelpWell Cloud itself) passes `false`. See cloud-offers.ts.
+   */
+  cloudOffers?: boolean;
+  /** The fetch the tips-and-updates sign-up goes through. Defaults to the global fetch. */
+  updatesFetch?: typeof fetch;
 }
 
 /**
@@ -382,6 +394,8 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
       signOutAction: gate.signOutAction(request),
       ...(config.pageLinks ? { pageLinks: config.pageLinks } : {}),
     };
+    const cloud = await cloudOffersFor(config);
+    if (cloud) context.cloud = cloud;
 
     // A malformed escape (`/admin/helpwell/%zz`) is a bad URL, not a crash.
     const segments = decodeSegments(path);
@@ -413,6 +427,7 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
       }
       if (section === 'forms') return formsPost(config, store, context, segments.slice(1), request);
       if (section === 'home') return homePost(config, context, request, settings);
+      if (section === 'cloud') return cloudPost(config, context, request);
       if (section === 'playbook') {
         return playbookPost(config, context, segments.slice(1), request, settings);
       }
@@ -455,6 +470,12 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
 
       case 'home':
         return homeScreen(config, context, url, settings);
+
+      case 'cloud':
+        return (
+          cloudScreen(context, segments[1]) ??
+          page(context, 'conversations', { title: 'Not found' }, notFoundBody(context), 404)
+        );
 
       case 'playbook':
         return playbookScreen(config, context, url, settings);
@@ -619,6 +640,7 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
               }),
             )
           : null,
+        cloudConversationNote(context, thread.status === 'unresolved'),
       ),
     );
   }
@@ -836,7 +858,9 @@ export function createDashboard(config: DashboardConfig): DashboardHandler {
       screen,
       'settings',
       { title: 'Settings', subtitle: 'Saved the moment you change something.' },
-      settingsPage(screen, settings, tab, secretStatus(config), catalog),
+      tab === 'general'
+        ? html`${settingsPage(screen, settings, tab, secretStatus(config), catalog)}${cloudSettingsCard(screen)}`
+        : settingsPage(screen, settings, tab, secretStatus(config), catalog),
     );
   }
 

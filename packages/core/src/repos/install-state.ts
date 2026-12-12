@@ -22,6 +22,7 @@ import { rowsOf } from '../db/rows.js';
 const WIDGET_KEY = 'widget_seen';
 const CHECKLIST_KEY = 'checklist';
 const IDENTITY_KEY = 'identity_seen';
+const CLOUD_KEY = 'cloud_offers';
 
 /** How often one process refreshes "last seen" for a site. A new site is always written. */
 const REFRESH_MS = 60 * 60 * 1000;
@@ -261,6 +262,56 @@ export async function updateChecklistState(
   await db.execute(sql`
     INSERT INTO helpwell.install_state (key, value, updated_at)
     VALUES (${CHECKLIST_KEY}, ${value}::jsonb, ${now.toISOString()})
+    ON CONFLICT (key) DO UPDATE SET value = ${value}::jsonb, updated_at = ${now.toISOString()}
+  `);
+  return next;
+}
+
+/**
+ * What the person chose about the HelpWell Cloud previews in the dashboard: hidden from the rail,
+ * the "What Cloud adds" card put away, and whether they asked for tips and updates by email. The
+ * address itself is never kept here; it goes to HelpWell once, when they ask.
+ */
+export interface CloudOffersState {
+  /** The rail's Cloud group and the page notes were hidden. Null: shown. */
+  hiddenAt: Date | null;
+  /** The card on Get set up was put away. */
+  cardHiddenAt: Date | null;
+  /** They asked for tips and updates by email (from the dashboard or `helpwell init`). */
+  subscribedAt: Date | null;
+}
+
+export async function cloudOffersState(db: Db): Promise<CloudOffersState> {
+  const value = await read(db, CLOUD_KEY);
+  return {
+    hiddenAt: dateOf(value?.hiddenAt),
+    cardHiddenAt: dateOf(value?.cardHiddenAt),
+    subscribedAt: dateOf(value?.subscribedAt),
+  };
+}
+
+/** Hide or show the Cloud previews, put the card away, or note a subscription. */
+export async function updateCloudOffersState(
+  db: Db,
+  change: { hidden?: boolean; cardHidden?: boolean; subscribed?: boolean },
+  now = new Date(),
+): Promise<CloudOffersState> {
+  const current = await cloudOffersState(db);
+  const pick = (flag: boolean | undefined, at: Date | null) =>
+    flag === undefined ? at : flag ? (at ?? now) : null;
+  const next: CloudOffersState = {
+    hiddenAt: pick(change.hidden, current.hiddenAt),
+    cardHiddenAt: pick(change.cardHidden, current.cardHiddenAt),
+    subscribedAt: pick(change.subscribed, current.subscribedAt),
+  };
+  const value = JSON.stringify({
+    hiddenAt: next.hiddenAt?.toISOString() ?? null,
+    cardHiddenAt: next.cardHiddenAt?.toISOString() ?? null,
+    subscribedAt: next.subscribedAt?.toISOString() ?? null,
+  });
+  await db.execute(sql`
+    INSERT INTO helpwell.install_state (key, value, updated_at)
+    VALUES (${CLOUD_KEY}, ${value}::jsonb, ${now.toISOString()})
     ON CONFLICT (key) DO UPDATE SET value = ${value}::jsonb, updated_at = ${now.toISOString()}
   `);
   return next;

@@ -3,13 +3,17 @@
  *
  * It writes files and nothing else: no database, no account, and no network
  * but one read-only question to GitHub when the repo's origin is there (does
- * it publish releases, to draft the changelog from?). The point is that
+ * it publish releases, to draft the changelog from?). At the end it offers,
+ * once and only to a person at the keyboard, tips and updates by email: the
+ * address goes to HelpWell only if they type one (`--email` does the same
+ * without asking, `--no-updates` never asks). The point is that
  * someone can run it, read the diff, and understand exactly what they have
  * agreed to before anything talks to a model (DX-01).
  */
 
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
+import { cloudLink, plausibleEmail, subscribeToUpdates } from '@helpwell/core';
 import { defaultSettings } from '@helpwell/core/settings';
 import type { ProjectConfig } from '../project.js';
 import { pathsFor, saveConfig, writeFile } from '../project.js';
@@ -51,12 +55,27 @@ export interface InitOptions {
   fetch?: typeof globalThis.fetch;
   /** Where GITHUB_TOKEN is read from for that question. Defaults to `process.env`. */
   env?: Record<string, string | undefined>;
+  /**
+   * A person is at the keyboard, so the install may ask whether they want tips and updates by
+   * email. Off unless the caller says so: the CLI sets it for a terminal, never in CI or --json.
+   */
+  interactive?: boolean;
+  /** Asks the question. Defaults to the terminal. */
+  ask?: (prompt: string) => Promise<string>;
+  /** Sign this address up for tips and updates without asking (`--email`). */
+  email?: string;
+  /** Never ask about tips and updates (`--no-updates`). */
+  updates?: boolean;
+  /** The CLI's version, sent with a sign-up. */
+  version?: string;
 }
 
 export interface InitResult {
   written: string[];
   skipped: string[];
   root: string;
+  /** Whether they asked for tips and updates, and whether HelpWell took the address. */
+  updates?: 'subscribed' | 'skipped' | 'failed';
 }
 
 export async function init(options: InitOptions): Promise<InitResult> {
@@ -176,7 +195,71 @@ export async function init(options: InitOptions): Promise<InitResult> {
   }
   say();
 
-  return { written, skipped, root };
+  // What Cloud adds, once, after everything they came for. The link says it came from here.
+  heading('Want your team in the conversation too?');
+  detail(
+    'HelpWell Cloud runs this same agent and adds human live chat, email tickets, journeys and newsletters, enrichment and session replays.',
+  );
+  say(`  ${style.violet(cloudLink('trial', 'cli', 'init'))}`);
+  say();
+
+  const updates = options.dryRun ? undefined : await offerUpdates(options);
+  return { written, skipped, root, ...(updates ? { updates } : {}) };
+}
+
+/**
+ * Tips and updates by email: asked once, at the end, of a person at the keyboard. Pressing Enter
+ * skips it, and nothing leaves this machine unless they typed an address.
+ */
+async function offerUpdates(options: InitOptions): Promise<InitResult['updates']> {
+  if (options.updates === false) return undefined;
+  let email = options.email?.trim() ?? '';
+  if (!email) {
+    if (!options.interactive) return undefined;
+    const ask = options.ask ?? terminalQuestion;
+    for (let tries = 0; tries < 2; tries++) {
+      const answer = (
+        await ask(
+          `${style.bold('Tips and updates by email?')} Type your address, or press Enter to skip: `,
+        ).catch(() => '')
+      ).trim();
+      if (!answer) return 'skipped';
+      if (plausibleEmail(answer)) {
+        email = answer;
+        break;
+      }
+      warn('That address does not look right.');
+    }
+    if (!email) return 'skipped';
+  }
+  const result = await subscribeToUpdates({
+    email,
+    source: 'cli',
+    ...(options.version ? { version: options.version } : {}),
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+  });
+  if (result.ok) {
+    ok("You're on the list. Unsubscribe from any email.");
+    say();
+    return 'subscribed';
+  }
+  warn(
+    result.reason === 'invalid'
+      ? 'That address does not look right, so it was not sent.'
+      : 'HelpWell could not be reached, so nothing was sent. The dashboard can sign you up later.',
+  );
+  say();
+  return 'failed';
+}
+
+async function terminalQuestion(prompt: string): Promise<string> {
+  const { createInterface } = await import('node:readline/promises');
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return await rl.question(prompt);
+  } finally {
+    rl.close();
+  }
 }
 
 function guessName(root: string): string {

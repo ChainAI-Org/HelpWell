@@ -78,6 +78,8 @@ const COMMANDS: CommandSpec[] = [
         '--ci',
         'also write GitHub Actions workflows: `helpwell eval` on pull requests, `helpwell docs update` on pushes to main',
       ],
+      ['--email', 'sign this address up for HelpWell tips and updates without being asked'],
+      ['--no-updates', 'skip the question about tips and updates by email'],
     ],
   },
   {
@@ -453,6 +455,12 @@ async function dispatch(
           force: bool(flags, 'force') ?? false,
           dryRun: bool(flags, 'dryRun') ?? false,
           ci: bool(flags, 'ci') ?? false,
+          // Asked only of a person at a terminal: never in CI, a pipe or --json.
+          interactive:
+            !json && Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CI,
+          email: str(flags, 'email'),
+          updates: bool(flags, 'updates'),
+          version: VERSION,
         });
         return { exitCode: 0, result };
       }

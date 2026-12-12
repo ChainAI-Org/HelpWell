@@ -162,6 +162,8 @@ export function conversationPage(
   thread: ConversationThread,
   /** The Issues box (pages/issues.ts), when Issues is on this dashboard. */
   issues: RawHtml | null = null,
+  /** A note above the thread, e.g. live chat in HelpWell Cloud on an unresolved one. */
+  note: RawHtml | null = null,
 ): RawHtml {
   const base = `${context.basePath}/conversations/${encodeURIComponent(thread.id)}`;
 
@@ -242,6 +244,8 @@ export function conversationPage(
     ${issues}
   </aside>
 
+  <div style="display:grid;gap:14px;align-content:start;min-width:0">
+  ${note}
   ${card(
     null,
     null,
@@ -249,6 +253,7 @@ export function conversationPage(
       ${join(thread.messages.map((message) => messageBubble(message, context)))}
     </div>`,
   )}
+  </div>
 </div>`;
 }
 

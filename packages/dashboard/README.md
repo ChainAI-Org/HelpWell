@@ -36,6 +36,8 @@ Test deliveries, retries and the `changelog.published` and `article.published` e
 
 Part of [HelpWell](https://github.com/ChainAI-Org/helpwell), the Autonomous Help Desk: an open-source AI agent that answers customers from a knowledge base it writes and keeps current itself. The full documentation, screenshots and getting-started guide live in the [main README](https://github.com/ChainAI-Org/helpwell#readme).
 
+Want your team in the conversation too? [HelpWell Cloud](https://helpwell.ai/?utm_source=helpwell-oss&utm_medium=readme&utm_campaign=oss-upgrade&utm_content=npm-dashboard) runs the same agent and adds human live chat, email tickets, journeys and newsletters, enrichment and session replays.
+
 ## Licence
 
 HelpWell is made by Workado, LLC. Licensed under [AGPL-3.0-only](./LICENSE).

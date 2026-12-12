@@ -28,6 +28,18 @@ export {
   type GitHubTokenPromptOptions,
   githubTokenPromptSpec,
 } from './changelog-prompts.js';
+// HelpWell Cloud: links that say they came from the open source build, and the opt-in for updates.
+export {
+  CLOUD_APP_URL,
+  CLOUD_SITE_URL,
+  type CloudLinkPlace,
+  cloudLink,
+  plausibleEmail,
+  type SubscribeOptions,
+  type SubscribeResult,
+  subscribeToUpdates,
+  UPDATES_ENDPOINT,
+} from './cloud-offer.js';
 export {
   badRequest,
   forbidden,

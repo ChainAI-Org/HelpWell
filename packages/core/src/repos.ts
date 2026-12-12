@@ -144,12 +144,15 @@ export {
 export * from './repos/forms.js';
 export {
   type ChecklistState,
+  type CloudOffersState,
   checklistState,
+  cloudOffersState,
   type IdentitySighting,
   identitySighting,
   noteIdentity,
   noteWidgetSeen,
   updateChecklistState,
+  updateCloudOffersState,
   type WidgetSighting,
   widgetSighting,
 } from './repos/install-state.js';

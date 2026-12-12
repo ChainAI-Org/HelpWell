@@ -12,6 +12,7 @@
 
 import { cssVariables, duration, easing, scale, travel } from '@helpwell/tokens';
 import { baseStyles, fontFaceCss, MONO_STACK, safeCssColor } from '@helpwell/ui';
+import { CLOUD_STYLES } from './cloud-styles.js';
 import { ISSUE_STYLES } from './issue-styles.js';
 
 /** The chevron on a select, drawn by us so its distance from the edge is ours to set. */
@@ -1407,5 +1408,6 @@ a.db-cite:hover { background: var(--hw-accent-soft); }
 }
 @media (prefers-reduced-motion: reduce) { .db-roadmaps__tab, .db-vis-switch button, .db-choice, .db-track__go, .db-trackbar button { transition: none; } .db-trackbar { animation: none; } .db-roadmaps__tab:hover { transform: none; } }
 ${ISSUE_STYLES}
+${CLOUD_STYLES}
 `;
 }

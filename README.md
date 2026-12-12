@@ -97,7 +97,7 @@ Or give your coding agent one prompt and let it do the install. The
 
 ## HelpWell Cloud
 
-The open source build is the AI side of support. [HelpWell Cloud](https://helpwell.ai)
+The open source build is the AI side of support. [HelpWell Cloud](https://helpwell.ai/?utm_source=helpwell-oss&utm_medium=readme&utm_campaign=oss-upgrade&utm_content=cloud-intro)
 adds human live chat, Stripe and Slack integrations, complete email marketing
 automation powered with Resend, session recordings and playback with automatic
 bug discovery, and more!
@@ -135,8 +135,9 @@ Conversations, response times, AI resolution and email results across every prod
 Also in Cloud: hosted help centers on your own domain, docs kept current from
 GitHub, team reports and a hosted MCP server for Claude, ChatGPT and Cursor.
 Your AI still runs on your own OpenRouter key, so there is no per-answer charge.
-[See plans](https://helpwell.ai/pricing). Already self-hosting? `npx helpwell link`
-connects your install to Cloud.
+[Start a Cloud trial](https://app.helpwell.ai/signup?utm_source=helpwell-oss&utm_medium=readme&utm_campaign=oss-upgrade&utm_content=cloud-section) or [see plans](https://helpwell.ai/pricing?utm_source=helpwell-oss&utm_medium=readme&utm_campaign=oss-upgrade&utm_content=cloud-section). Already self-hosting? `npx helpwell link`
+connects your install to Cloud, and the dashboard's HelpWell Cloud menu previews each feature
+(hide it in one click).
 
 ## Contributing and license
 

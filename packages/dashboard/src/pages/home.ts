@@ -37,6 +37,7 @@ import {
   type SetupFacts,
   type StepKey,
 } from '../checklist.js';
+import { cloudHomeCard } from '../cloud-offers.js';
 import { button, formatDate, notice, pill, relativeTime, segment } from '../components.js';
 import { managedContent } from '../content-mode.js';
 import type { DashboardContext } from '../layout.js';
@@ -57,6 +58,8 @@ export interface HomeView {
   framework: WidgetFramework;
   /** A step to open whatever its state, e.g. the widget step after picking a framework. */
   reopen?: StepKey;
+  /** How a tips-and-updates sign-up just went, from the redirect after it. */
+  updates?: string | null;
 }
 
 export function homePage(context: DashboardContext, settings: Settings, view: HomeView): RawHtml {
@@ -91,7 +94,8 @@ ${setupHero(context, view.steps, done, required.length)}
 
 <ol class="db-setup">
   ${join(view.steps.map((step, index) => stepBlock(context, settings, view, step, index + 1, step.key === openKey)))}
-</ol>`;
+</ol>
+${cloudHomeCard(context, view.updates)}`;
 }
 
 /**
@@ -335,6 +339,7 @@ export async function homeScreen(
       origin: url.origin === 'null' ? null : url.origin,
       framework: isWidgetFramework(requested) ? requested : 'html',
       ...(reopen ? { reopen } : {}),
+      updates: url.searchParams.get('updates'),
     }),
   );
 }
