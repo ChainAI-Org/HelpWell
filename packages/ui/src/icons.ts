@@ -98,6 +98,8 @@ const PATHS = {
   bug: '<rect x="7.5" y="7" width="9" height="12.5" rx="4.5"/><path d="M9.5 7.2a2.5 2.5 0 0 1 5 0"/><path d="M12 11v8.5"/><path d="M7.5 12H4M16.5 12H20M7.8 16.5 5 18.5M16.2 16.5l2.8 2M7.8 8.8 5.5 7M16.2 8.8 18.5 7"/>',
   star: '<path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8Z"/>',
   task: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+  mail: '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>',
+  flow: '<rect x="9" y="3.5" width="6" height="5" rx="1.2"/><rect x="3.5" y="15.5" width="6" height="5" rx="1.2"/><rect x="14.5" y="15.5" width="6" height="5" rx="1.2"/><path d="M12 8.5V12M6.5 15.5V12h11v3.5"/>',
   layers:
     '<path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16 8.5 4.5 8.5-4.5"/>',
   github:

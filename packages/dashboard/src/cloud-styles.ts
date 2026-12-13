@@ -1,9 +1,8 @@
 /** Styles for the HelpWell Cloud previews (cloud-offers.ts), in every dashboard page. */
 export const CLOUD_STYLES = `
 /* HelpWell Cloud previews: the rail group, the preview pages and the cards (cloud-offers.ts). */
-.db-cloudgroup { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.db-cloudgroup__up { font-size: 12px; font-weight: 650; color: var(--hw-accent); padding: 2px 8px; border-radius: 99px; background: color-mix(in srgb, var(--hw-accent) 10%, transparent); transition: background 160ms ease-out; }
-.db-cloudgroup__up:hover { background: color-mix(in srgb, var(--hw-accent) 18%, transparent); }
+.db-nav--upgrade { color: var(--hw-accent); font-weight: 600; }
+.db-nav--upgrade svg { color: var(--hw-accent); }
 .db-nav--cloud { color: var(--hw-muted); }
 .db-nav--cloud svg { opacity: .7; }
 .db-nav__lock { margin-inline-start: auto; display: inline-flex; color: var(--hw-muted); opacity: .75; }
@@ -45,7 +44,7 @@ export const CLOUD_STYLES = `
 .db-cloud__hide { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
 .db-linkbtn { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--hw-ink2); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .db-linkbtn:hover { color: var(--hw-ink); }
-@media (max-width: 860px) { .db-nav--cloud { display: none; } }
+@media (max-width: 860px) { .db-nav--cloud, .db-nav--upgrade { display: none; } }
 @media (max-width: 960px) {
   .db-cloud__hero { grid-template-columns: minmax(0, 1fr); padding: 22px; }
   .db-cloud__shot img { transform: none; }

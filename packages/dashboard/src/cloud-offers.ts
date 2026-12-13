@@ -28,7 +28,13 @@ export interface CloudOffers {
   subscribed: boolean;
 }
 
-export type CloudFeatureKey = 'live-chat' | 'email' | 'journeys' | 'enrichment' | 'replays';
+export type CloudFeatureKey =
+  | 'live-chat'
+  | 'email'
+  | 'newsletters'
+  | 'journeys'
+  | 'enrichment'
+  | 'replays';
 
 export interface CloudFeature {
   key: CloudFeatureKey;
@@ -79,15 +85,32 @@ export const CLOUD_FEATURES: readonly CloudFeature[] = [
     scene: 'email',
   },
   {
+    key: 'newsletters',
+    label: 'Newsletters',
+    icon: 'mail',
+    title: 'Newsletters that write themselves from what you shipped',
+    lead: 'Turn your changelog into a newsletter in a few clicks, then send it now or at the time each reader usually opens their email.',
+    points: [
+      'Drafted with AI from your changelog and help articles, in your brand',
+      'A/B subject lines and email surveys, with opens and clicks per send',
+      'Best-time sending, scheduling and frequency caps',
+      'Sent through your own Resend account, so you keep your reputation',
+    ],
+    image: {
+      file: 'cloud-newsletters.webp',
+      alt: 'HelpWell Cloud newsletters: drafts and sent issues with their opens and clicks',
+    },
+  },
+  {
     key: 'journeys',
     label: 'Journeys',
-    icon: 'layers',
+    icon: 'flow',
     title: 'Email that follows what customers do',
-    lead: 'Journeys start on a signup, a tag or a Stripe event and keep going on their own. Newsletters write themselves from your changelog.',
+    lead: 'Journeys start on a signup, a tag or a Stripe event and keep going on their own, so every new customer gets the right email at the right step.',
     points: [
       'A visual journey builder with waits, conditions and A/B splits',
-      'Newsletters drafted with AI from what you shipped',
-      'A/B subject lines, email surveys and best-time sending',
+      'Goals that take people out once they’ve done the thing',
+      'Live counts on every step, and the people at each one',
       'Sent through your own Resend account, so you keep your reputation',
     ],
     image: {
@@ -110,7 +133,7 @@ export const CLOUD_FEATURES: readonly CloudFeature[] = [
   },
   {
     key: 'replays',
-    label: 'Session replays',
+    label: 'Sessions',
     icon: 'play',
     title: 'See what happened before they asked',
     lead: 'Watch a customer’s visit right from their conversation. Errors they hit are captured and grouped into issues your coding agent can fix.',
@@ -120,7 +143,7 @@ export const CLOUD_FEATURES: readonly CloudFeature[] = [
       'One click from a chat to the visit that came before it',
     ],
     image: {
-      file: 'cloud-replay.webp',
+      file: 'cloud-sessions.webp',
       alt: 'HelpWell Cloud session replay: a visit played back with the error it hit marked on the timeline',
     },
   },
@@ -154,24 +177,42 @@ function plansButton(place: CloudLinkPlace, content: string): RawHtml {
 /* ------------------------------------------------------------------- rail */
 
 /** The rail's "HelpWell Cloud" group: each feature with a lock, and a small Upgrade link. */
-export function cloudRailGroup(context: DashboardContext, current: string | null): RawHtml | null {
-  if (!cloudShown(context)) return null;
-  return html`<div class="db-navgroup db-cloudgroup">
-      <span>HelpWell Cloud</span>
-      ${link(cloudLink('trial', 'dashboard-rail', 'rail-upgrade'), 'Upgrade', 'db-cloudgroup__up')}
-    </div>
-    ${join(
-      CLOUD_FEATURES.map(
-        (feature) => html`
-      <a class="db-nav db-nav--cloud" href="${context.basePath}/cloud/${feature.key}" ${
+/**
+ * Where Cloud's own menu puts the pages this install doesn't have, so the rail reads like Cloud's:
+ * Newsletters and Journeys after Engage in Outreach, Sessions first in Your product. Each shows
+ * locked and opens its preview. Live chat, email tickets and enrichment live inside Cloud's Inbox
+ * and Contacts, so they have no row of their own; the notes and cards link to their previews.
+ */
+export const CLOUD_RAIL: readonly { after?: string; before?: string; keys: CloudFeatureKey[] }[] = [
+  { after: 'engage', keys: ['newsletters', 'journeys'] },
+  { before: 'issues', keys: ['replays'] },
+];
+
+/** One locked rail row for a Cloud page. */
+export function cloudNavItem(
+  context: DashboardContext,
+  key: CloudFeatureKey,
+  current: string | null,
+): RawHtml | null {
+  const feature = cloudFeature(key);
+  if (!feature || !cloudShown(context)) return null;
+  return html`
+      <a class="db-nav db-nav--cloud" href="${context.basePath}/cloud/${feature.key}" title="In HelpWell Cloud" ${
         current === feature.key ? raw('aria-current="page"') : null
       }>
         ${raw(icon(feature.icon, 18))}
         <span class="db-nav__label">${feature.label}</span>
-        <span class="db-nav__lock" title="In HelpWell Cloud">${raw(icon('lock', 13))}</span>
-      </a>`,
-      ),
-    )}`;
+        <span class="db-nav__lock" aria-label="In HelpWell Cloud">${raw(icon('lock', 13))}</span>
+      </a>`;
+}
+
+/** The Upgrade row at the foot of the rail, above Get set up. */
+export function cloudUpgradeItem(context: DashboardContext): RawHtml | null {
+  if (!cloudShown(context)) return null;
+  return html`<a class="db-nav db-nav--upgrade" href="${raw(cloudLink('trial', 'dashboard-rail', 'rail-upgrade').replace(/&/g, '&amp;'))}" target="_blank" rel="noopener">
+        ${raw(icon('sparkle', 18))}
+        <span class="db-nav__label">Upgrade to Cloud</span>
+      </a>`;
 }
 
 /* ---------------------------------------------------------------- preview */

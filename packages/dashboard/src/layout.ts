@@ -21,7 +21,7 @@ import {
   TOUCH_INPUT_STYLES,
 } from '@helpwell/ui';
 import { clientScript } from './client/index.js';
-import { type CloudOffers, cloudRailGroup } from './cloud-offers.js';
+import { CLOUD_RAIL, type CloudOffers, cloudNavItem, cloudUpgradeItem } from './cloud-offers.js';
 import type { ContentMode } from './content-mode.js';
 import { dashboardStyles } from './styles.js';
 
@@ -399,6 +399,14 @@ function rail(context: DashboardContext, page: NavKey, tab?: string): RawHtml {
         ${count ? html`<span class="db-nav__count">${count}</span>` : null}
       </a>`;
   };
+  // Cloud's pages that this install doesn't have, locked, in the spots Cloud's own menu gives them.
+  const cloudCurrent = page === 'cloud' ? (tab ?? null) : null;
+  const locked = (key: NavKey, side: 'before' | 'after') =>
+    join(
+      CLOUD_RAIL.filter((spot) => spot[side] === key).flatMap((spot) =>
+        spot.keys.map((feature) => cloudNavItem(context, feature, cloudCurrent)),
+      ),
+    );
   const body = groups.filter((group) => !group.foot);
   const foot = groups.filter((group) => group.foot);
   return html`  <nav class="db-rail" aria-label="Dashboard">
@@ -406,10 +414,14 @@ function rail(context: DashboardContext, page: NavKey, tab?: string): RawHtml {
     ${join(
       body.map(
         (group) =>
-          html`${group.title ? html`<div class="db-navgroup">${group.title}</div>` : null}${join(group.items.map(item))}`,
+          html`${group.title ? html`<div class="db-navgroup">${group.title}</div>` : null}${join(
+            group.items.map(
+              (entry) =>
+                html`${locked(entry.key, 'before')}${item(entry)}${locked(entry.key, 'after')}`,
+            ),
+          )}`,
       ),
     )}
-    ${cloudRailGroup(context, page === 'cloud' ? (tab ?? null) : null)}
     <div hidden>${join(
       UNLISTED.filter((entry) => pageAllowed(context, entry.key)).map(
         (entry) =>
@@ -417,6 +429,7 @@ function rail(context: DashboardContext, page: NavKey, tab?: string): RawHtml {
       ),
     )}</div>
     <div class="db-rail__foot">
+      ${cloudUpgradeItem(context)}
       ${join(foot.map((group) => join(group.items.map(item))))}
       ${
         // A post, not a link, so another site cannot sign anyone out.
