@@ -15,6 +15,7 @@ import {
   addIssueToRoadmap,
   combineIssues,
   createIssue,
+  deleteIssues,
   getIssue,
   githubAccessFrom,
   ISSUE_KINDS,
@@ -205,6 +206,18 @@ export async function mergeIssuesTool(db: Db, args: ToolArgs) {
   await mergeIssues(db, into.id, ids, { by: 'agent' });
   const issue = await getIssue(db, into.id, { prefix: settings.keyPrefix });
   return issue ? written(issue) : { id: into.id };
+}
+
+/** Deletes an issue for good; its sub-issues stay as their own issues unless asked. */
+export async function deleteIssueTool(db: Db, args: ToolArgs) {
+  const { issues: settings } = await issueSettings(db);
+  const issue = await getIssue(db, required(args, 'id'), { prefix: settings.keyPrefix });
+  if (!issue)
+    throw new HelpWellError('not_found', 'No such issue. Use list_issues for ids and keys.');
+  const deleted = await deleteIssues(db, [issue.id], {
+    withSubIssues: args?.deleteSubIssues === true,
+  });
+  return { deleted: true, issue: issue.key, issuesDeleted: deleted.length };
 }
 
 /** The internal roadmaps an issue can go on (never a public one). */

@@ -209,6 +209,10 @@ export const ISSUE_STYLES = `
 .is-menu--placed { position: fixed; z-index: 60; }
 @keyframes is-pop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 .is-menu__row { margin: 0; }
+.is-menu__sep { display: block; height: 1px; margin: 4px 8px; background: var(--hw-line); }
+.is-menu__item--delete > svg, .is-menu__item--delete strong { color: var(--hw-bad); }
+.is-delete { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.is-delete__subs { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--hw-ink); }
 .is-menu__item { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px 10px; align-items: start; width: 100%; padding: 9px 10px; border: 0; border-radius: 10px; background: none; color: var(--hw-ink); text-align: left; font: inherit; cursor: pointer; text-decoration: none; transition: background .16s ease-in-out; }
 .is-menu__item:hover { background: color-mix(in oklab, var(--hw-accent-soft) 60%, transparent); }
 .is-menu__item > svg { margin-top: 2px; color: var(--hw-muted); }
@@ -307,7 +311,7 @@ button.is-subcount[aria-expanded="true"] svg { transform: rotate(90deg); }
   .is-page--panel { grid-template-columns: minmax(0, 1fr); }
   .is-panel { position: fixed; inset: 0 0 0 auto; width: min(var(--is-panel-w, 440px), 100vw); max-height: none; top: 0; border-radius: 0; z-index: 70; }
 }
-@media (max-width: 760px) { .is-panel { width: 100vw; } .is-grip { display: none; } }
+@media (max-width: 760px) { .is-panel, .is-page--cover .is-panel { width: 100vw; } .is-grip { display: none; } }
 @media (max-width: 760px) {
   .is-board { grid-auto-columns: minmax(78vw, 1fr); }
   .is-new__row, .is-kinds { grid-template-columns: minmax(0, 1fr); }
@@ -443,8 +447,7 @@ input.is-col__name { cursor: text; background: var(--hw-surface, #fff); box-shad
 textarea.hw-hl__field::placeholder { color: var(--hw-muted); }
 textarea.hw-hl__field::selection { color: transparent; background: color-mix(in oklab, var(--hw-accent) 26%, transparent); }
 
-/* The panel's resize grip, on its left edge. */
-.is-panel { position: sticky; }
+/* The panel's resize grip, on its left edge (the panel is sticky, or fixed where it covers). */
 .is-grip { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 2; }
 .is-grip::after { content: ''; position: absolute; left: 2px; top: 50%; width: 4px; height: 44px; margin-top: -22px; border-radius: 4px; background: var(--hw-card-edge); opacity: 0; transition: opacity .18s ease-in-out, background .18s ease-in-out; }
 .is-panel:hover .is-grip::after, .is-grip:focus-visible::after { opacity: 1; }

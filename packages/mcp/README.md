@@ -107,6 +107,7 @@ Run it from the repo HelpWell is installed in, or set `HELPWELL_PROJECT_DIR` to 
 | `comment_issue` | Leave a comment on an issue, shown as "Coding agent". |
 | `combine_issues` | One new issue with the chosen issues under it as sub-issues, each kept whole. |
 | `merge_issues` | Fold duplicates of the same problem into the one kept. |
+| `delete_issue` | Delete an issue for good; its sub-issues stay unless asked. |
 | `list_issue_roadmaps` | The internal roadmaps issues can go on. |
 | `add_issue_to_roadmap` | Put an issue on an internal roadmap as a card that moves with its status. |
 

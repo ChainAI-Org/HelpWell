@@ -1583,6 +1583,54 @@ export async function mergeIssues(
   return true;
 }
 
+/**
+ * Deletes issues for good, with their comments, history, links and fingerprints (so a caught
+ * error that happens again opens a new issue; Ignore is the way to keep it out) and the
+ * duplicates merged into them. Sub-issues stay as their own issues unless `withSubIssues`.
+ * A roadmap card and a GitHub issue stay where they are, no longer linked. Numbers come from a
+ * counter, so a deleted issue's number is never given to another: an old #HW-12 just stops
+ * being a link. Returns the ids deleted (asked-for issues and what went with them).
+ */
+export async function deleteIssues(
+  db: Db,
+  ids: string[],
+  options: { withSubIssues?: boolean } = {},
+): Promise<string[]> {
+  const wanted = [...new Set(ids.map(String).filter(Boolean))].slice(0, 200);
+  if (!wanted.length) throw bad('Choose an issue to delete.');
+  const list = (values: string[]) =>
+    sql.join(
+      values.map((v) => sql`${v}`),
+      sql`,`,
+    );
+  return db.transaction(async (tx) => {
+    // A merged issue's id opens the one it went into: that is the one the person saw.
+    const top = rowsOf<{ id: string }>(
+      await tx.execute(sql`
+        SELECT DISTINCT coalesce(merged_into, id) AS id FROM helpwell.issues WHERE id IN (${list(wanted)})
+      `),
+    ).map((r) => r.id);
+    if (!top.length) return [];
+    const subs = options.withSubIssues
+      ? rowsOf<{ id: string }>(
+          await tx.execute(
+            sql`SELECT id FROM helpwell.issues WHERE parent_id IN (${list(top)}) AND merged_into IS NULL`,
+          ),
+        ).map((r) => r.id)
+      : [];
+    const main = [...new Set([...top, ...subs])];
+    const duplicates = rowsOf<{ id: string }>(
+      await tx.execute(sql`SELECT id FROM helpwell.issues WHERE merged_into IN (${list(main)})`),
+    ).map((r) => r.id);
+    const all = [...new Set([...main, ...duplicates])];
+    await tx.execute(
+      sql`UPDATE helpwell.issues SET parent_id = NULL, updated_at = now() WHERE parent_id IN (${list(all)}) AND NOT (id IN (${list(all)}))`,
+    );
+    await tx.execute(sql`DELETE FROM helpwell.issues WHERE id IN (${list(all)})`);
+    return all;
+  });
+}
+
 /** People: everyone it reached, once each, from the widget and from conversations. */
 async function recount(db: Db, issueId: string): Promise<void> {
   await db.execute(sql`

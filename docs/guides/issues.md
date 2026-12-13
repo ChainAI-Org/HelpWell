@@ -94,6 +94,11 @@ under it, and the chip's × drops it.
   column is added the first time you ignore something.
 - **Merge duplicates.** Merging moves the occurrences, people and
   conversations into one issue, and the merged key still opens it.
+- **Delete issue.** The last item in **More** deletes an issue for good, with
+  its comments and history. Its sub-issues stay as their own issues unless you
+  tick **Also delete its sub-issues**; its roadmap card and GitHub issue stay,
+  no longer linked; and its key is never given to another issue. The bulk bar
+  has **Delete** too. To keep a caught error from coming back, ignore it instead.
 - **From a conversation.** A conversation's side panel has **Create issue**,
   filled in from what the customer said, and a field to add it to an issue
   that exists by its ID.
@@ -155,7 +160,7 @@ The MCP server has `list_issues`, `read_issue`, `create_issue`,
 the most people, read its stack and the team's comments, fix it, move it to
 **Testing**, and say what it changed. It can also add an issue as a sub-issue
 (`parent`) or with a due date and estimate, `combine_issues` several under a new
-one, `merge_issues` duplicates, and put an issue on an internal roadmap
+one, `merge_issues` duplicates, `delete_issue`, and put an issue on an internal roadmap
 (`list_issue_roadmaps`, `add_issue_to_roadmap`). Its changes show as the coding
 agent in History. Contacts are never included.
 
@@ -175,6 +180,7 @@ helpwell issues update ACME-13 --status "In progress" --assignee adapark
 helpwell issues comment ACME-13 --body "Opened a pull request."
 helpwell issues combine ACME-3 ACME-7 --title "Checkout fixes"
 helpwell issues merge ACME-3 ACME-9           # ACME-9 folds into ACME-3
+helpwell issues delete ACME-14 [--with-sub-issues]
 helpwell issues roadmaps
 helpwell issues roadmap ACME-12 --roadmap "Q1 plan"
 ```

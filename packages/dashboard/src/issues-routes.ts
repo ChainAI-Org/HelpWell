@@ -5,8 +5,8 @@
  * GET  /issues/new             New issue (`?conversation=`, `?parent=`, `?roadmap=`)
  * GET  /issues/settings        capture, IDs, statuses, people, GitHub
  * POST /issues/new             create
- * POST /issues/<id>            action=update | github | roadmap | merge | sub
- * POST /issues/bulk            action=combine | apply | merge, for the ticked rows
+ * POST /issues/<id>            action=update | github | roadmap | merge | sub | delete
+ * POST /issues/bulk            action=combine | apply | merge | ignore | delete, for the ticked rows
  * POST /issues/move            the board: a card dropped on another status
  * POST /issues/attach          a conversation added to an issue by its ID
  * POST /issues/settings/...    statuses, people, the GitHub project
@@ -23,6 +23,7 @@ import {
   addIssueToRoadmap,
   combineIssues,
   createIssue,
+  deleteIssues,
   editIssueComment,
   findGithubProject,
   fixedStatus,
@@ -127,6 +128,7 @@ const NOTICES: Record<string, string> = {
   sent: 'Sent to GitHub.',
   updated: 'Saved.',
   ignored: 'Ignored. Repeats of it join it quietly.',
+  deleted: 'Deleted.',
   commented: 'Comment added.',
   attached: 'Added to the issue.',
   statuses: 'Statuses saved.',
@@ -607,6 +609,10 @@ export async function issuesPost(
         await mergeIssues(db, ids[0]!, ids.slice(1));
         return redirect(backTo(context, `${base}?issue=${encodeURIComponent(ids[0]!)}`, 'merged'));
       }
+      if (action === 'delete') {
+        await deleteIssues(db, ids);
+        return redirect(backTo(context, value('back'), 'deleted'));
+      }
       if (action === 'ignore') {
         for (const id of ids) {
           const change = await updateIssue(db, id, { statusId: 'ignored' });
@@ -634,6 +640,13 @@ export async function issuesPost(
   const back = backTo(context, value('back') || `${base}?issue=${encodeURIComponent(id)}`);
   try {
     const action = value('action');
+    if (action === 'delete') {
+      await deleteIssues(db, [id], { withSubIssues: value('subIssues') === 'delete' });
+      // Back to the list it was opened from, without the panel.
+      const url = new URL(back, 'http://x');
+      url.searchParams.delete('issue');
+      return redirect(backTo(context, `${url.pathname}${url.search}`, 'deleted'));
+    }
     if (action === 'ignore') {
       const change = await updateIssue(db, id, { statusId: 'ignored' });
       if (change) await pushIssueChange(db, id, change, sync);

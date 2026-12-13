@@ -147,7 +147,8 @@ a { color: inherit; text-decoration: none; }
 .db-top__sub { margin: 2px 0 0; color: var(--hw-muted); font-size: 13px; }
 .db-top__actions { margin-inline-start: auto; display: flex; gap: 8px; align-items: center; }
 
-.db-page { padding: 22px 26px 60px; animation: db-rise ${duration.page}ms ${easing.out} both; }
+/* backwards, not both: a transform kept after the rise would trap the fixed issue panel inside the page. */
+.db-page { padding: 22px 26px 60px; animation: db-rise ${duration.page}ms ${easing.out} backwards; }
 
 /* ---------------------------------------------------------------- pieces */
 

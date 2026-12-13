@@ -31,6 +31,7 @@ import {
   combineIssuesTool,
   commentIssueTool,
   createIssueTool,
+  deleteIssueTool,
   listIssueRoadmapsTool,
   listIssuesTool,
   mergeIssuesTool,
@@ -351,6 +352,7 @@ export const TOOL_NAMES = [
   'comment_issue',
   'combine_issues',
   'merge_issues',
+  'delete_issue',
   'list_issue_roadmaps',
   'add_issue_to_roadmap',
 ] as const;
@@ -384,6 +386,7 @@ const HANDLERS: Record<ToolName, Handler> = {
   comment_issue: commentIssueTool,
   combine_issues: combineIssuesTool,
   merge_issues: mergeIssuesTool,
+  delete_issue: deleteIssueTool,
   list_issue_roadmaps: (db) => listIssueRoadmapsTool(db),
   add_issue_to_roadmap: addIssueToRoadmapTool,
 };

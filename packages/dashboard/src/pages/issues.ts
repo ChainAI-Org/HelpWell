@@ -555,6 +555,7 @@ function bulkBar(context: DashboardContext, data: IssuesPageData): RawHtml {
   ${button('Apply', { name: 'action', value: 'apply' })}
   ${button('Merge into the first', { name: 'action', value: 'merge' })}
   ${button('Ignore issues', { name: 'action', value: 'ignore', glyph: 'close' })}
+  <button class="db-btn db-btn--danger" type="submit" name="action" value="delete" data-confirm-button="Delete the ticked issues and their comments? Their sub-issues stay as their own issues. This cannot be undone.">${raw(icon('trash', 15))}<span>Delete</span></button>
   <input type="hidden" name="back" value="${issuesHref(context, data.filters)}">
 </form>`;
 }
@@ -717,6 +718,12 @@ export function issuePanel(
           ? null
           : ignoreForm(false)
     }
+    <span class="is-menu__sep" role="separator"></span>
+    ${html`<div class="is-menu__item is-menu__item--delete">${raw(icon('trash', 16))}<span class="is-menu__text"><strong>Delete issue</strong><small>Removes it and its comments for good. Its roadmap card and GitHub issue stay.</small></span><form method="post" action="${action}" class="is-inline is-delete" data-confirm="Delete ${issue.key}? This cannot be undone.">${hidden}<input type="hidden" name="action" value="delete">${
+      issue.subIssues.length
+        ? html`<label class="is-delete__subs"><input type="checkbox" name="subIssues" value="delete"><span>Also delete its ${issue.subIssues.length === 1 ? 'sub-issue' : `${String(issue.subIssues.length)} sub-issues`}</span></label>`
+        : null
+    }${button('Delete', { tone: 'danger', glyph: 'trash' })}</form></div>`}
   </div>
 </details>`
     : null;

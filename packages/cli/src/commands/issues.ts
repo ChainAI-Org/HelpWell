@@ -2,7 +2,7 @@
  * `helpwell issues` — the Issues tracker from a terminal, for a person or a
  * coding agent: list and read issues, add one (as a sub-issue or on an
  * internal roadmap), move it along, comment, combine several under a new one,
- * merge duplicates, and plan issues on a roadmap.
+ * merge duplicates, delete issues, and plan issues on a roadmap.
  *
  * Issues are named by their key (`ACME-12`) or id. Statuses and people are
  * named the way the board shows them: "In progress", a GitHub username or a
@@ -19,6 +19,7 @@ import {
   addIssueToRoadmap,
   combineIssues,
   createIssue,
+  deleteIssues,
   getIssue,
   githubAccessFrom,
   ISSUE_KINDS,
@@ -255,6 +256,20 @@ export async function issuesMerge(
     ok(`Merged ${ids.length} into ${issue.key}.`);
     say();
     return issue;
+  });
+}
+
+export async function issuesDelete(
+  options: IssuesOptions & { id: string; withSubIssues?: boolean },
+): Promise<{ deleted: string[] }> {
+  return withDb(options, async (db, prefix) => {
+    const issue = await found(db, options.id, prefix);
+    const deleted = await deleteIssues(db, [issue.id], { withSubIssues: options.withSubIssues });
+    ok(
+      `Deleted ${issue.key}${deleted.length > 1 ? ` and ${deleted.length - 1} more that went with it` : ''}.`,
+    );
+    say();
+    return { deleted };
   });
 }
 

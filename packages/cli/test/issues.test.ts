@@ -116,6 +116,10 @@ describe('helpwell issues', () => {
     const kept = await json('issues', 'merge', sub.key, other.key);
     expect(kept.result.key).toBe(sub.key);
 
+    const doomed = (await json('issues', 'create', '--title', 'Old idea')).result;
+    const deleted = await json('issues', 'delete', doomed.key);
+    expect(deleted.result.deleted).toEqual([doomed.id]);
+
     const shown = await json('issues', 'show', key);
     expect(shown.result.comments).toMatchObject([
       { author: expect.any(String), body: 'Started the spec.' },

@@ -9,7 +9,7 @@
  * Public, for GitHub: `POST /github/webhook` takes the repository's webhook,
  * signed with GITHUB_WEBHOOK_SECRET; anything unsigned is refused.
  *
- * Admin: list, read, create, change, reorder, combine and merge issues, send one to
+ * Admin: list, read, create, change, reorder, combine, merge and delete issues, send one to
  * GitHub, and keep the statuses and people. The dashboard renders the same
  * reads itself; these are for scripts, the CLI and agents.
  */
@@ -40,6 +40,7 @@ import {
   type CreateIssueInput,
   combineIssues,
   createIssue,
+  deleteIssues,
   editIssueComment,
   getIssue,
   listIssuePages,
@@ -374,6 +375,17 @@ export function issueRoutes(router: Router<RequestContext>): Router<RequestConte
     )
       throw new HelpWellError('not_found', 'No such issue');
     return json(await getIssue(context.db, params.id!, prefixOf(context)));
+  });
+
+  // Deletes it for good; `?subIssues=delete` takes its sub-issues too, otherwise they stay.
+  router.delete('/admin/issues/:id', async ({ params, context }) => {
+    requireAdmin(context);
+    const issue = await getIssue(context.db, params.id!, prefixOf(context));
+    if (!issue) throw new HelpWellError('not_found', 'No such issue');
+    const subIssues = new URL(context.request.url).searchParams.get('subIssues') === 'delete';
+    return json({
+      deleted: await deleteIssues(context.db, [issue.id], { withSubIssues: subIssues }),
+    });
   });
 
   router.post('/admin/issues/:id/github', async ({ params, context }) => {

@@ -22,6 +22,7 @@ import {
   issuesCombine,
   issuesComment,
   issuesCreate,
+  issuesDelete,
   issuesList,
   issuesMerge,
   issuesRoadmap,
@@ -310,6 +311,11 @@ const COMMANDS: CommandSpec[] = [
     name: 'issues merge',
     summary: 'Fold duplicates of the same problem into the issue kept',
     usage: 'helpwell issues merge ACME-3 ACME-9 ACME-11',
+  },
+  {
+    name: 'issues delete',
+    summary: 'Delete an issue for good; its sub-issues stay unless --with-sub-issues',
+    usage: 'helpwell issues delete ACME-12 [--with-sub-issues]',
   },
   {
     name: 'issues roadmaps',
@@ -703,6 +709,16 @@ async function dispatch(
                 duplicates: positionals.slice(3),
               }),
             };
+          case 'delete':
+            return {
+              exitCode: 0,
+              result: await issuesDelete({
+                cwd,
+                url,
+                id: needTarget(),
+                withSubIssues: bool(flags, 'with-sub-issues') ?? false,
+              }),
+            };
           case 'roadmaps':
             return { exitCode: 0, result: await issuesRoadmaps({ cwd, url }) };
           case 'roadmap':
@@ -712,7 +728,9 @@ async function dispatch(
             };
           default:
             fail(`Unknown: helpwell issues ${sub}`);
-            detail('Try list, show, create, update, comment, combine, merge, roadmaps or roadmap.');
+            detail(
+              'Try list, show, create, update, comment, combine, merge, delete, roadmaps or roadmap.',
+            );
             return { exitCode: 1 };
         }
       }

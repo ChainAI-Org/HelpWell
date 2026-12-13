@@ -137,6 +137,22 @@ describe('issue tools', () => {
     expect(((await runTool(db, 'read_issue', { id: dupe.key })) as { key: string }).key).toBe(
       sub.key,
     );
+    // Deleted by key: gone, and its sub-issue stays as its own issue.
+    const doomed = (await runTool(db, 'create_issue', { title: 'Old idea' })) as { key: string };
+    const child = (await runTool(db, 'create_issue', {
+      title: 'Part of it',
+      parent: doomed.key,
+    })) as { key: string };
+    expect(await runTool(db, 'delete_issue', { id: doomed.key })).toMatchObject({
+      deleted: true,
+      issue: doomed.key,
+      issuesDeleted: 1,
+    });
+    const gone = await callTool(async () => db, 'read_issue', { id: doomed.key });
+    expect(gone.isError).toBe(true);
+    expect(
+      ((await runTool(db, 'read_issue', { id: child.key })) as { parent: unknown }).parent,
+    ).toBeNull();
     const none = await callTool(async () => db, 'add_issue_to_roadmap', { id: parent.key });
     expect(JSON.stringify(none.content)).toContain('no internal roadmap');
     // The starting public roadmap is never offered.

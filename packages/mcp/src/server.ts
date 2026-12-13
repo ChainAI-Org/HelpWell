@@ -457,6 +457,25 @@ export const TOOLS: Tool[] = [
     },
   },
   {
+    name: 'delete_issue',
+    description:
+      'Deletes an issue for good, with its comments and the duplicates merged into it. Its ' +
+      'sub-issues stay as their own issues unless deleteSubIssues is true. Its roadmap card ' +
+      'and GitHub issue stay, no longer linked, and its key is never reused. It cannot be ' +
+      'undone: to keep a caught error from coming back, set its status to Ignored instead.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The issue (id or key).' },
+        deleteSubIssues: {
+          type: 'boolean',
+          description: 'Also delete its sub-issues. Default false: they become their own issues.',
+        },
+      },
+      required: ['id'],
+    },
+  },
+  {
     name: 'list_issue_roadmaps',
     description: 'The internal roadmaps issues can go on. Issues never go on a public roadmap.',
     inputSchema: { type: 'object', properties: {} },

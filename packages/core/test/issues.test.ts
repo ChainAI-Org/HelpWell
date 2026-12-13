@@ -7,6 +7,7 @@
 import { sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../src/db/client.js';
+import { rowsOf } from '../src/db/rows.js';
 import {
   capturedError,
   errorFingerprint,
@@ -23,6 +24,7 @@ import {
   addIssueToRoadmap,
   combineIssues,
   createIssue,
+  deleteIssues,
   editIssueComment,
   getIssue,
   ignoredStatus,
@@ -341,6 +343,36 @@ describe('sub-issues, Combine and merge', () => {
     expect(into?.people).toBe(1);
     expect((await getIssue(db, 'ACME-1', opts))?.id).toBe(b);
     expect((await listIssues(db, opts)).map((i) => i.id)).not.toContain(a);
+  });
+});
+
+describe('deleting', () => {
+  it('deletes an issue with its comments and duplicates, keeps its sub-issues, never reuses its number', async () => {
+    const a = await createIssue(db, { title: 'Old plan' });
+    const sub = await createIssue(db, { title: 'Part of it', parentId: a });
+    const dupe = await createIssue(db, { title: 'Old plan again' });
+    await mergeIssues(db, a, [dupe]);
+    await addIssueComment(db, a, { body: 'Dropping this.' });
+    expect((await deleteIssues(db, [a])).sort()).toEqual([a, dupe].sort());
+    expect(await getIssue(db, a, opts)).toBeNull();
+    expect(await getIssue(db, 'ACME-1', opts)).toBeNull();
+    expect((await getIssue(db, sub, opts))?.parent).toBeNull();
+    const comments = rowsOf<{ n: number }>(
+      await db.execute(
+        sql`SELECT count(*)::int AS n FROM helpwell.issue_comments WHERE issue_id = ${a}`,
+      ),
+    );
+    expect(Number(comments[0]?.n)).toBe(0);
+    // The next issue gets a new number, not ACME-1 or ACME-3 again.
+    const next = await createIssue(db, { title: 'Next' });
+    expect((await getIssue(db, next, opts))?.key).toBe('ACME-4');
+    // With its sub-issues.
+    const top = await createIssue(db, { title: 'Top' });
+    const child = await createIssue(db, { title: 'Child', parentId: top });
+    expect((await deleteIssues(db, [top], { withSubIssues: true })).sort()).toEqual(
+      [top, child].sort(),
+    );
+    expect(await getIssue(db, child, opts)).toBeNull();
   });
 });
 
