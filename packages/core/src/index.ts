@@ -130,7 +130,7 @@ export {
   widgetCspPromptSpec,
 } from './widget-prompts.js';
 
-export const VERSION = '0.5.1';
+export const VERSION = '0.5.2';
 // "Require work email": free and throwaway mailbox domains.
 export {
   DISPOSABLE_EMAIL_DOMAINS,
