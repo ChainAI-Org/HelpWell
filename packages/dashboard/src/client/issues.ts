@@ -414,6 +414,29 @@ export const ISSUES_JS = `
     });
   });
 
+  // Search: the icon slides a field open below the title row and puts the cursor in it; pressing
+  // it again (or Escape in an empty field) closes it, and a search that was on is cleared.
+  var searchButton = document.querySelector('[data-is-search]');
+  var searchBar = document.getElementById('is-searchbar');
+  if (searchButton && searchBar) {
+    var searchField = searchBar.querySelector('input[type=search]');
+    var setSearch = function (open) {
+      searchBar.classList.toggle('is-searchbar--open', open);
+      searchBar.firstElementChild.toggleAttribute('inert', !open);
+      searchButton.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) { if (searchField) searchField.focus({ preventScroll: true }); return; }
+      searchButton.focus();
+      var clear = searchButton.getAttribute('data-clear');
+      if (clear) window.location.href = clear;
+    };
+    searchButton.addEventListener('click', function () {
+      setSearch(searchButton.getAttribute('aria-expanded') !== 'true');
+    });
+    if (searchField) searchField.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && !searchField.value) { event.preventDefault(); event.stopPropagation(); setSearch(false); }
+    });
+  }
+
   document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') return;
     if (document.querySelector('.hw-mentions')) return;

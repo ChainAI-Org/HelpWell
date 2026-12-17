@@ -365,13 +365,27 @@ input.is-col__name { cursor: text; background: var(--hw-surface, #fff); box-shad
 @keyframes is-quick-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .is-col-add { align-self: start; display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 150px; height: 46px; padding: 0 16px; border: 1px dashed color-mix(in oklab, var(--hw-accent) 30%, var(--hw-card-edge)); border-radius: 16px; background: transparent; color: var(--hw-muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; transition: background .18s ease-in-out, color .18s ease-in-out, border-color .18s ease-in-out; }
 .is-col-add:hover { background: var(--hw-accent-soft); color: var(--hw-accent); border-color: color-mix(in oklab, var(--hw-accent) 55%, transparent); }
-/* The title row's tools: List or Board, search, Filter, New issue, and the settings gear. */
-.is-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.is-search { margin: 0; }
+/* The title row's tools, one line on phones too: the title, icon-only List/Board, Filter and Search,
+   then the settings gear and New issue at the far right. The tools join the header's own row, and
+   the search field slides open beneath it, pushing the issues down. */
+.db-top:has(.is-tools) { flex-wrap: wrap; gap: 0 8px; }
+.db-top:has(.is-tools) > div:first-child { margin-inline-end: 6px; }
+.db-top:has(.is-tools) .db-top__actions, .is-tools { display: contents; }
+.is-grow { flex: 1 1 0; }
+.is-views a { width: 34px; justify-content: center; padding-inline: 0; }
+.is-tool { position: relative; width: 36px; height: 36px; padding: 0; justify-content: center; }
+.is-gear, .is-newbtn { height: 36px; }
+.is-tool[aria-expanded="true"] { color: var(--hw-accent); background: var(--hw-accent-soft); }
+.is-filter .is-tool .is-filter__n { position: absolute; top: -6px; right: -6px; box-shadow: 0 0 0 2px var(--hw-ground); }
+.is-searchbar { order: 10; flex: 0 0 100%; display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .3s ease-in-out, opacity .24s ease-in-out; }
+.is-searchbar--open { grid-template-rows: 1fr; opacity: 1; }
+.is-searchbar > div { overflow: hidden; min-height: 0; }
+.is-search { margin: 12px 2px 2px; max-width: 560px; transform: translateY(-6px); transition: transform .3s ease-in-out; }
+.is-searchbar--open .is-search { transform: none; }
 .is-search label { position: relative; display: flex; align-items: center; }
-.is-search svg { position: absolute; left: 10px; color: var(--hw-muted); pointer-events: none; }
-.is-search .db-input { width: 200px; padding: 7px 10px 7px 30px; font-size: 13px; transition: width .2s ease-in-out; }
-.is-search .db-input:focus { width: 260px; }
+.is-search svg { position: absolute; left: 12px; color: var(--hw-muted); pointer-events: none; }
+.is-search .db-input { width: 100%; padding: 9px 12px 9px 34px; font-size: 13.5px; background: var(--hw-surface); border: 1px solid var(--hw-card-edge); box-shadow: 0 1px 2px #2c1d4a0a; }
+@media (prefers-reduced-motion: reduce) { .is-searchbar, .is-search { transition: none; } }
 .is-filter > summary { display: inline-flex; align-items: center; gap: 6px; }
 .is-filter--on { color: var(--hw-accent); }
 .is-filter__n { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--hw-accent); color: #fff; font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; }
@@ -478,7 +492,7 @@ textarea.hw-hl__field::selection { color: transparent; background: color-mix(in 
 .is-hist__menu > summary { width: 24px; height: 24px; }
 .is-hist__text { padding: 9px 12px; border-radius: 4px 12px 12px 12px; background: color-mix(in oklab, var(--hw-inner) 70%, var(--hw-surface)); font-size: 13.5px; }
 .is-hist__text p:last-child { margin-bottom: 0; }
-@media (max-width: 760px) { .is-tools { justify-content: flex-start; } .is-search .db-input, .is-search .db-input:focus { width: 160px; } .is-roles { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) { .db-top:has(.is-tools) { gap: 0 6px; padding-inline: 16px; } .is-views a { width: 30px; } .db-top:has(.is-tools) > div:first-child { margin-inline-end: 2px; } .is-newbtn { padding-inline: 11px; gap: 5px; } .is-newword { display: none; } .is-search { max-width: none; margin-top: 10px; } .is-roles { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { .is-cardwrap, .is-page--easing, [data-issue-status].is-moved { transition: none; animation: none; } }
 @media (prefers-reduced-motion: reduce) { .is-panel, .is-bulk, .hw-mentions, .is-card, .is-col { animation: none; transition: none; } .is-card:hover { transform: none; } .is-col__quick { animation: none; } }
 `;

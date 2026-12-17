@@ -175,8 +175,9 @@ function activeFilters(
 }
 
 /**
- * The tools in the page's title row: List or Board, search, one Filter menu, New issue, and the
- * gear for Issues settings at the far right.
+ * The tools in the page's title row, one line on phones too: icon-only List and Board, Filter and
+ * Search, then the gear for Issues settings and New issue at the far right. Search opens a field
+ * below the row (open while a search is on); closing it clears the search.
  */
 export function issuesTools(
   context: DashboardContext,
@@ -188,8 +189,8 @@ export function issuesTools(
   const active = activeFilters(context, data).length;
   const pages = data.pages ?? [];
   const viewSwitch = html`<div class="is-views db-segment" role="group" aria-label="View">
-  <a href="${raw(safeHref(issuesHref(context, { ...filters, view: 'list' })))}"${filters.view === 'list' ? raw(' aria-current="page"') : null}>${raw(icon('list', 15))}<span>List</span></a>
-  <a href="${raw(safeHref(issuesHref(context, { ...filters, view: 'board' })))}"${filters.view === 'board' ? raw(' aria-current="page"') : null}>${raw(icon('board', 15))}<span>Board</span></a>
+  <a href="${raw(safeHref(issuesHref(context, { ...filters, view: 'list' })))}" title="List"${filters.view === 'list' ? raw(' aria-current="page"') : null}>${raw(icon('list', 15))}<span class="db-sr">List</span></a>
+  <a href="${raw(safeHref(issuesHref(context, { ...filters, view: 'board' })))}" title="Board"${filters.view === 'board' ? raw(' aria-current="page"') : null}>${raw(icon('board', 15))}<span class="db-sr">Board</span></a>
 </div>`;
   const search = html`<form class="is-search" method="get" action="${base}" role="search">
   ${filters.view === 'board' ? html`<input type="hidden" name="view" value="board">` : null}
@@ -198,10 +199,10 @@ export function issuesTools(
   ${filters.assignee ? html`<input type="hidden" name="assignee" value="${filters.assignee}">` : null}
   ${filters.path ? html`<input type="hidden" name="page" value="${filters.path}">` : null}
   ${filters.sort !== 'people' ? html`<input type="hidden" name="sort" value="${filters.sort}">` : null}
-  <label>${raw(icon('search', 14))}<span class="db-sr">Search issues</span><input class="db-input" type="search" name="q" value="${filters.q}" placeholder="Search issues"></label>
+  <label>${raw(icon('search', 14))}<span class="db-sr">Search issues</span><input class="db-input" type="search" name="q" value="${filters.q}" placeholder="Search issues, pages or messages"></label>
 </form>`;
   const filterMenu = html`<details class="is-more is-filter">
-  <summary class="db-btn${active ? ' is-filter--on' : ''}">${raw(icon('filter', 15))}<span>Filter</span>${active ? html`<span class="is-filter__n">${String(active)}</span>` : null}</summary>
+  <summary class="db-btn is-tool${active ? ' is-filter--on' : ''}" aria-label="Filter issues" title="Filter">${raw(icon('filter', 16))}${active ? html`<span class="is-filter__n">${String(active)}</span>` : null}</summary>
   <form class="is-pop is-menu is-filtermenu" method="get" action="${base}" data-autosubmit>
     ${filters.view === 'board' ? html`<input type="hidden" name="view" value="board">` : null}
     ${filters.q ? html`<input type="hidden" name="q" value="${filters.q}">` : null}
@@ -244,12 +245,15 @@ export function issuesTools(
     <button class="db-btn" type="submit">Apply</button>
   </form>
 </details>`;
+  const searching = Boolean(filters.q);
   return html`<div class="is-tools">
   ${viewSwitch}
-  ${search}
   ${filterMenu}
-  ${edit ? button('New issue', { href: `${base}/new${filters.view === 'board' ? '?view=board' : ''}`, tone: 'primary', glyph: 'plus' }) : null}
+  <button type="button" class="db-btn is-tool${searching ? ' is-filter--on' : ''}" data-is-search aria-expanded="${searching ? 'true' : 'false'}" aria-controls="is-searchbar" aria-label="Search issues" title="Search"${searching ? raw(` data-clear="${safeHref(issuesHref(context, { ...filters, q: '' }))}"`) : null}>${raw(icon('search', 16))}</button>
+  <span class="is-grow"></span>
   ${can(context, 'configure') ? html`<a class="is-gear" href="${base}/settings" aria-label="Issue settings" title="Issue settings">${raw(icon('settings', 17))}</a>` : null}
+  ${edit ? html`<a class="db-btn db-btn--primary is-newbtn" href="${base}/new${filters.view === 'board' ? '?view=board' : ''}" aria-label="New issue">${raw(icon('plus', 15))}<span>New<span class="is-newword"> issue</span></span></a>` : null}
+  <div class="is-searchbar${searching ? ' is-searchbar--open' : ''}" id="is-searchbar"><div${searching ? null : raw(' inert')}>${search}</div></div>
 </div>`;
 }
 
